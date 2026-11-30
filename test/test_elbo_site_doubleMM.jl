@@ -33,7 +33,8 @@ prob0 = DoubleMM.DoubleMMCase()
 #scenario = Val((:use_Lux,:usePopPBM,:uniscaling,)) # omit covars -> vector site ϕm
 #scenario = Val((:use_Lux,:usePopPBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
 #scenario = Val((:use_Lux,:useSitePBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
-scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) # omit covars, rangescaling
+#scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) 
+scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goes away from truth including r0
 
 
 
@@ -62,7 +63,10 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) # omit covars, rangescal
          fLogLik = get_hybridproblem_neg_logden_obs(prob0; scenario),
          n_indiv_train,
          )
-
+    # for point estimate construct a PBM applicator with n_MC_va = Val(1)
+    # TODO PBModelApplicator for different nMC
+    pbm1 = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, Val(1), diffchunk) 
+    nljoint_args_fix1 =(;nljoint_args_fix..., f! = pbm1)
     h0 = prepare_elbo_helpers(prob0; scenario, ϕc, y_o = indiv_args1.y_o, n_MC);
     h0_point = prepare_elbo_helpers(prob0; scenario, ϕc, y_o = indiv_args1.y_o, n_MC=1);
     approx_spec = get_hybridproblem_HVIApproxSpec(prob0; scenario)

@@ -120,6 +120,7 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     end
     @assert eltype(θsP) == eltype(θsM) == eltype(θFixm_dual) "θsP, θsM, θFixm_dual" *
         " need have the same eltype, but was $((eltype(θsP), eltype(θsM), eltype(θFixm_dual)))"
+    @assert size(θFixm_dual,2) == size(θsM,2) "Fixm must have same number of columns=$(size(θFixm_dual,2)) (MC-runs)  as θsM=$(size(θsM,2))"
     θc = VcatCAs(AXS, CA.getdata(θsP), CA.getdata(θsM), θFixm_dual)
     #xPc = app.int_xP(CA.getdata(xP))
     #xPc = CA.ComponentArray(CA.getdata(xP), AXP, θc.flataxes...)

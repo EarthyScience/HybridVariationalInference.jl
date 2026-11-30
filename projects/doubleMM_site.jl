@@ -949,16 +949,17 @@ function compare_ζcorrection(rng_seed = 118)
             for (chn12, label) in zip(chnst12, keys(chnst12)))...)
     end
     sms = map(chn -> summarystats(chn, split_varnames=false), chnst);
+    smsζ = map(chn -> summarystats(FlexiChains.transform_values(chn,  @vn(θMs) => (x -> log.(x)) => @vn(ζMs)), split_varnames=false), chnst);
     #sm = sms[1]
     stdsP = map(sm -> sm[@vn(θP), stat=:std], sms)
     values(stdsP) ./ vec(stdsP[2])
     meansM = map(sm -> sm[@vn(θMs), stat=:mean], sms)
     stdsM = map(sm -> sm[@vn(θMs), stat=:std], sms)
+    stdsζM = map(sm -> sm[@vn(ζMs), stat=:std], smsζ)
     i_test = n_indiv_train .+ (1:n_indiv_test)
     i_par = 1
     #i_par = 2
     get_MPar_name = (i_par) -> string(keys(θM)[i_par])
-    get_MPar_name(i_par) = get_MPar_name(i_par)
     #fig = Makie.scatter(θMs_true[1,:], meansM.mc_θ_all[1,:])
     fig = Makie.scatter(θMs_true[i_par,1:n_indiv_train], meansM.mc_θ_all[i_par,1:n_indiv_train];
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel=get_MPar_name(i_par) * " MC all sites" ))
@@ -979,12 +980,12 @@ function compare_ζcorrection(rng_seed = 118)
     #
     # together with HVI
     hvi_scenarios = (
-        hvi_batchall_covar = Val((:allsites, :covarK2)),
-        hvi_batchall = Val((:allsites,)),
-        hvi_batch10th_covar = Val((:covarK2,)),
+        # hvi_batchall_covar = Val((:allsites, :covarK2)),
+        # hvi_batchall = Val((:allsites,)),
+        # hvi_batch10th_covar = Val((:covarK2,)),
         hvi_batch10th = Val(()),
-        hvi_batch10th = Val((:init2,)),
-        hvi_neglectcor = Val((:neglect_cor,)),
+        # hvi_batch10th_2 = Val((:init2,)),
+        # hvi_neglectcor = Val((:neglect_cor,)),
         )
     combine_scenarios = (scenario::Val{scen}, hvi_scenario::Val{hvi_scen}) where {scen, hvi_scen} = Val((scen..., hvi_scen...))
     scenarios = map(s -> @inferred(combine_scenarios(scenario, s)), hvi_scenarios) 
@@ -1000,7 +1001,10 @@ function compare_ζcorrection(rng_seed = 118)
         prob = create_problem(;scenario = scenario_comb)[1]
         # first fit the location
         res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = 200);    
+        res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = nothing);    
         # UnicodePlots.scatterplot(Base.first.(res_point.loss_test_hist[3:end]), Base.last.(res_point.loss_test_hist[3:end]))
+        _, hi_agg = HVI.predict_point(prob, res_point.ϕc; keys_predict_indiv=(:ζsM,));
+        UnicodePlots.scatterplot(log.(θMs_true_train[1,:]), hi_agg.ζsM[1,:])
         # next fit the uncertainty, starting from som e
         res_elbo1 = interactive_elbo(rng1, prob; ϕ0c = res_point.ϕc_old, n_epoch=8_000, 
             patience = 200, η=0.0005,
@@ -1061,6 +1065,7 @@ function compare_ζcorrection(rng_seed = 118)
     dfs_hvi_test = map(x -> x.df_hvi_test, prob_elbo_dfs);
     # :hvi_batchall_covar 
     dfs_hvi_plot = dfs_hvi; #dfs_hvi[(:hvi_batchall, :hvi_batch10th, :hvi_batch10th_covar)];
+    dfs_hvi_plot = dfs_hvi[(:hvi_batchall, :hvi_batch10th, :hvi_batch10th_2, :hvi_batch10th_covar)];
     fig = pairplot(
         (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
         for (chn12, label) in zip(chnst12, keys(chnst12)))..., 
@@ -1075,11 +1080,12 @@ function compare_ζcorrection(rng_seed = 118)
     () -> begin
         save("intermediate/pairplots_omitr0.svg", fig)
     end
+    dfs_hvi_test_plot = dfs_hvi_test[(:hvi_batchall, :hvi_batch10th, :hvi_batch10th_2, :hvi_batch10th_covar)];
     fig_test = pairplot(
         (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
         for (chn12, label) in zip(chnst12_test, keys(chnst12_test)))..., 
         (PairPlots.Series(df_hvi, label=string(label))
-        for (df_hvi, label) in zip(dfs_hvi_test, keys(dfs_hvi_test)))..., 
+        for (df_hvi, label) in zip(dfs_hvi_test, keys(dfs_hvi_test_plot)))..., 
         PairPlots.Truth(NamedTuple{map(Symbol, (keys(first(chnst12))...,))}(
             vcat(θP_true, vec(θMs_true[:,i_indiv_plot .+ n_indiv_train]))),
             label="True Value")            
@@ -1089,24 +1095,45 @@ function compare_ζcorrection(rng_seed = 118)
     () -> begin
         save("intermediate/pairplots_test_omitr0.svg", fig_test)
     end
-    # compute and plot sd of hvi inversions
+    # compute and plot sd of hvi inversions at training sites
     stds_hvi = map(probs, res_elbos) do prob, res_elbo
         # prob = probs[1]
         # res_elbo = res_elbos[1]
         hp_agg, hi_agg = HVI.predict_stat(rng1, prob, res_elbo.ϕc;
             n_sample_pred,
             );
-        hi_agg.θsM[:,:std,:]
+        (; ζsM = hi_agg.ζsM[:,:std,:], θsM = hi_agg.θsM[:,:std,:])
+    end
+    ζsMs = map(probs, res_elbos) do prob, res_elbo
+        # prob = probs[1]
+        # res_elbo = res_elbos[1]
+        hp_agg, hi_agg = HVI.predict_point(prob, res_elbo.ϕc; scenario);
+        hi_agg.ζsM
     end
     fig = Makie.scatter(θMs_true_train[i_par,:], stdsM.mc_θ_all[i_par,1:n_indiv_train];
         label = "MC all sites",
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel="std(" * get_MPar_name(i_par) * ")" ));
-    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_batch10th[i_par,:], label = "HVI")
-    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_neglectcor[i_par,:], label = "HVI neglect cor")
+    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_batch10th.θsM[i_par,:], label = "HVI")
+    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_neglectcor.θsM[i_par,:], label = "HVI neglect cor")
     axislegend(fig.axis, unique=true)
     fig
     () -> begin
         save("intermediate/sdplot_mc_hvi_" * get_MPar_name(i_par) * ".svg", fig)
+    end
+    #
+    scatterplot(log.(θMs_true_train[i_par,:]), log.(θMs_true[i_par, 1:n_indiv_train]))
+    scatterplot(log.(θMs_true_train[i_par,:]), ζsMs.hvi_batch10th[i_par,:])
+    Makie.scatter(log.(θMs_true_train[i_par,:]), ζsMs.hvi_batch10th[i_par,:])
+    #
+    fig = Makie.scatter(log.(θMs_true_train[i_par,:]), stdsζM.mc_θ_all[i_par,1:n_indiv_train];
+        label = "MC all sites",
+        axis=(; xlabel="log(" * get_MPar_name(i_par) * ") true", ylabel="std(log(" * get_MPar_name(i_par) * "))" ));
+    Makie.scatter!(fig.axis, ζsMs.hvi_batch10th[i_par,:], stds_hvi.hvi_batch10th.ζsM[i_par,:], label = "HVI")
+    Makie.scatter!(fig.axis, ζsMs.hvi_neglectcor[i_par,:], stds_hvi.hvi_neglectcor.ζsM[i_par,:], label = "HVI neglect cor")
+    axislegend(fig.axis, unique=true)
+    fig
+    () -> begin
+        save("intermediate/sdplot_mc_hvi_zeta_" * get_MPar_name(i_par) * ".svg", fig)
     end
 
 end

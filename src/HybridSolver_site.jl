@@ -228,7 +228,7 @@ function attach_axes(nt::NamedTuple, ntc::NamedTuple)
     end)
 end
 
-function predict_point(prob::AbstractHybridProblem, ϕc; scenario, kwargs...) 
+function predict_point(prob::AbstractHybridProblem, ϕc; scenario=Val(()), kwargs...) 
     dataloader = get_hybridproblem_train_dataloader(prob; scenario)
     predict_point(prob, ϕc, dataloader; scenario,kwargs...)
 end
@@ -239,7 +239,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, data::Union{Tuple,Named
     dataloader = MLUtils.DataLoader(data; batchsize=n_batch, shuffle=false)
     predict_point(prob, ϕc, dataloader; kwargs...)
 end
-function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=(),
+function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Val(()),
     keys_predict_indiv = (:ζsM, :θsM, :y),
     keys_predict_pop = (:ζsP, :θsP),
     elbo_helpers = prepare_elbo_helpers(prob; scenario, ϕc, 
