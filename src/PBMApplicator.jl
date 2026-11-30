@@ -86,7 +86,11 @@ function get_PBModelApplicator(app::PBMPopulationApplicator{AXS, AXP};
     is_MC = ones(eltype(θFix), NMC)'
     θFixm = θFix .* is_MC
     dc = app.θFixm_dc
-    chunk = div(length(dc.dual_du), length(dc.du)) - 1
+    chunk = if length(dc.du) != 0
+        div(length(dc.dual_du), length(dc.du)) - 1
+    else
+        0
+    end
     θFixm_dc = PAT.DiffCache(θFixm, chunk)
     PBMPopulationApplicator(app.fθpop!, θFixm, θFixm_dc, Val(AXS), Val(AXP))        
 end

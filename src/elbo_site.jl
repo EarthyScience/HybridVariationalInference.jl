@@ -564,7 +564,7 @@ function exp_nLi!(
     #     ζsP_cpu[:,1:n_MC], ζsMs_tr_cpu[:,:,1:n_MC], σ, f, py, xP, y_ob, y_unc;
     #     n_MC_cap, transP, transMs, priorsP, priorsM, 
     #     penalty_computer, ϕg, ϕqc, is_omit_priors, zero_prior_logdensity, 
-    #     itrain_sites, intθMs, intθP, ranef, frac_cluster_all)
+    #     i_indiv_train, intθMs, intθP, ranef, frac_cluster_all)
 end
 
 function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}) where T

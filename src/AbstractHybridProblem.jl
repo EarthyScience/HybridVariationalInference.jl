@@ -38,7 +38,7 @@ end
         compute_penalty(::PenaltyComputerOrFunction, 
             y_pred::AbstractMatrix, addq_pred::AbstractMatrix, 
             θMs::AbstractMatrix, θP::AbstractVector, 
-            itrain_sites::AbstractVector{<:Int}, 
+            i_indiv_train::AbstractVector{<:Int}, 
             ϕq::AbstractVector)
 Add additional loss terms during the HVI fit.
 
@@ -55,7 +55,7 @@ Arguments
 - addq_pred::AbstractMatrix: Additional quantities computed by the PBM
 - θMs_tr::AbstractMatrix: site parameters (with sites in rows and parameters in columns)
 - θP::AbstractVector: global parameters
-- itrain_sites: indices of sites in the minibatch, useful for using precoputed quantities
+- i_indiv_train: indices of sites in the minibatch, useful for using precoputed quantities
   Note, that this refers to index of the site within the training dataset
   rather than some global identifier.
 - ϕq::AbstractVector, additional parameters of the posterior
@@ -236,7 +236,7 @@ Return a DataLoader that provides a tuple of
 - `xP`: Iterator of process-model drivers, with one element per site
 - `y_o`: matrix of observations with added noise, with one column per site
 - `y_unc`: matrix `sizeof(y_o)` of uncertainty information 
-- `itrain_sites`: Vector of indices of sites in the minibatch
+- `i_indiv_train`: Vector of indices of sites in the minibatch
 """
 function get_hybridproblem_train_dataloader end
 function get_hybridproblem_test_data end
@@ -284,7 +284,7 @@ function gdev_hybridproblem_dataloader(dataloader::MLUtils.DataLoader; gdevs = n
     ) 
     batchsize = dataloader.batchsize
     partial = dataloader.partial
-    # xM, xP, y_o, y_unc, itrain_sites = dataloader.data
+    # xM, xP, y_o, y_unc, i_indiv_train = dataloader.data
     # xM_dev = gdev_M(xM)
     # xP_dev, y_o_dev, y_unc_dev = (gdev_P(xP), gdev_P(y_o), gdev_P(y_unc)) 
     data_dev = gdev_hybridproblem_data(dataloader.data; gdev_M, gdev_P)
@@ -305,10 +305,10 @@ function gdev_hybridproblem_data(data::Tuple; gdevs = nothing,
     # gdev_M = :use_gpu ∈ _val_value(scenario) ? gdev : identity,
     # gdev_P = :f_on_gpu ∈ _val_value(scenario) ? gdev : identity,
     ) 
-    xM, xP, y_o, y_unc, itrain_sites = data
+    xM, xP, y_o, y_unc, i_indiv_train = data
     xM_dev = gdev_M(xM)
     xP_dev, y_o_dev, y_unc_dev = (gdev_P(xP), gdev_P(y_o), gdev_P(y_unc)) 
-    (xM_dev, xP_dev, y_o_dev, y_unc_dev, itrain_sites)
+    (xM_dev, xP_dev, y_o_dev, y_unc_dev, i_indiv_train)
 end
 
 """

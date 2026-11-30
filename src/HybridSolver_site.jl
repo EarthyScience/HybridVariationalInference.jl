@@ -42,7 +42,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     train_loader = get_hybridproblem_train_dataloader(prob; scenario)
     # TODO replace key itrain_sites by i_indiv_train 
     tmp = get_hybridproblem_test_data(prob; scenario) 
-    indiv_args_test = (;tmp[keys(tmp)[1:4]]..., i_indiv_train = tmp.itrain_sites)
+    indiv_args_test = (;tmp[keys(tmp)[1:4]]..., i_indiv_train = tmp.i_indiv_train)
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(train_loader))
     n_indiv_test = size(indiv_args_test.y_o,2)
@@ -229,9 +229,19 @@ function attach_axes(nt::NamedTuple, ntc::NamedTuple)
 end
 
 function predict_point(prob::AbstractHybridProblem, ϕc; scenario=Val(()), kwargs...) 
-    dataloader = get_hybridproblem_train_dataloader(prob; scenario)
+    dataloader_s = get_hybridproblem_train_dataloader(prob; scenario)
+    dataloader = unshuffle_dataloader(dataloader_s::MLUtils.DataLoader)
     predict_point(prob, ϕc, dataloader; scenario,kwargs...)
 end
+function unshuffle_dataloader(dataloader_s::MLUtils.DataLoader)
+    dataloader = if dataloader_s.shuffle
+        # in order to compare predictions, remove shuffle
+        MLUtils.DataLoader(dataloader_s.data; shuffle=false, dataloader_s.batchsize, dataloader_s.partial)        
+    else
+        dataloader_s
+    end
+end
+
 function predict_point(prob::AbstractHybridProblem, ϕc, data::Union{Tuple,NamedTuple};
     n_batch = size(data[1],2),
     kwargs...
@@ -327,7 +337,8 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
 end
 
 function predict_stat(rng, prob::AbstractHybridProblem, ϕc; scenario=(), kwargs...) 
-    dataloader = get_hybridproblem_train_dataloader(prob; scenario)
+    dataloader_s = get_hybridproblem_train_dataloader(prob; scenario)
+    dataloader = unshuffle_dataloader(dataloader_s)
     predict_stat(rng, prob, ϕc, dataloader; scenario, kwargs...)
 end
 function predict_stat(rng, prob::AbstractHybridProblem, ϕc, data::Union{Tuple,NamedTuple};

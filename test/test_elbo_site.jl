@@ -140,6 +140,7 @@ isUsingSimpleChains = false
          #axθM = CA.getaxes(θM_tmplt)[1], 
          n_indiv_train = n_indiv_batch,
          )
+    nljoint_args_fix1 =(; nljoint_args_fix..., f! = get_PBModelApplicator(nljoint_args_fix.f!; n_MC_val = Val(1)))
     #
     ζP = randn(n_θP)
     ζsP = ζP .+ 0.1 * randn(n_θP, n_MC)
@@ -962,7 +963,7 @@ end
     #
     # pointloss
     grad_point, gradh0_point = CP.grad_neg_elbo_sites(
-        h0_point, (;), CP.NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; n_MC_val)
+        h0_point, (;), CP.NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix1; n_MC_val)
     @test all(grad_point.ϕqP.μζP .!= zero(eltype(grad_point.ϕqP)))
     @test all(grad_point.ϕqP.logσ_ζP .== zero(eltype(grad_point.ϕqP)))
     @test all(grad_point.ϕqP.ρsP .== zero(eltype(grad_point.ϕqP)))
@@ -994,7 +995,7 @@ end
         #hcat(dϕqP2_enz, grad0.dϕqP)
     end
     grad_point, gradh2_point = CP.grad_neg_elbo_sites(
-        h2_point, (;), CP.NegLogDensity(), ϕ2, rnormPM, sample_args2, indiv_args, nljoint_args_fix; n_MC_val)
+        h2_point, (;), CP.NegLogDensity(), ϕ2, rnormPM, sample_args2, indiv_args, nljoint_args_fix1; n_MC_val)
     @test all(grad_point.ϕqP.μζP .!= zero(eltype(grad_point.ϕqP)))
     @test all(grad_point.ϕqP.logσ_ζP .== zero(eltype(grad_point.ϕqP)))
     @test all(grad_point.ϕqP.ρsP .== zero(eltype(grad_point.ϕqP)))
@@ -1036,9 +1037,10 @@ end
     CP.randnPM!(rng1, rnormPM_point)
     randn!(rng1, ϕ2S_point.ϕg)
     randn!(rng1, indiv_args.xM)
-    primal2S_point = CP.neg_elbo_sites!(h2S_point, CP.NegLogDensity(), ϕ2S_point, rnormPM_point, sample_args2S, indiv_args, nljoint_args_fix2S)
+    args_fix1 = (; nljoint_args_fix2S..., f! = get_PBModelApplicator(nljoint_args_fix2S.f!; n_MC_val= Val(1)))
+    primal2S_point = CP.neg_elbo_sites!(h2S_point, CP.NegLogDensity(), ϕ2S_point, rnormPM_point, sample_args2S, indiv_args, args_fix1)
     grad_point, gradh2S_point = CP.grad_neg_elbo_sites(
-        h2S_point, (;), CP.NegLogDensity(), ϕ2S_point, rnormPM_point, sample_args2S, indiv_args, nljoint_args_fix2S; n_MC_val, 
+        h2S_point, (;), CP.NegLogDensity(), ϕ2S_point, rnormPM_point, sample_args2S, indiv_args, args_fix1; n_MC_val, 
         executor = distributedEx,
     )   
     if isfile("intermediate/test_enzymeS_dphi2_point.jld2")
@@ -1071,7 +1073,7 @@ end
     #_i_sites_train = 1:n_site    
     #@usingany BenchmarkTools
     #@benchmark CP.grad_neg_elbo_sites($h2, $gradh2, $rnormPM, $ϕg2v, $ϕqP, $ϕqI, $g2, $pbm_covar_indices2; i_sites_train = _i_sites_train, intϕqP=$intϕqP, intϕqI=$intϕqI, xM=$xM, is_testmode = false)
-    alloc_grad_neg_elbo_sites(h2S_point, gradh2S_point, CP.NegLogDensity(), ϕ2S, rnormPM, sample_args2S, indiv_args, nljoint_args_fix2S)
+    alloc_grad_neg_elbo_sites(h2S_point, gradh2S_point, CP.NegLogDensity(), ϕ2S, rnormPM, sample_args2S, indiv_args, args_fix1)
 end
 
 
