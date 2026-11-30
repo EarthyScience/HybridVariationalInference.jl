@@ -142,6 +142,10 @@ returns a Vector of predictions
 """
 function get_hybridproblem_PBModelSpec end
 
+# default implementation for chanign n_MC: nothing done
+get_PBModelApplicator(app::AbstractPBMApplicator; n_MC_val::Val{NMC}) where NMC = app
+
+
 """
     get_hybridproblem_neg_logden_obs(::AbstractHybridProblem; scenario)
 
