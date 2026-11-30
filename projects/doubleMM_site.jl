@@ -493,7 +493,7 @@ else
         hcat(CA.getdata(θMs_true_train), CA.getdata(θMs_true_test)), CA.getaxes(θMs_true_train))
 end
 n_indiv = size(θMs_true,2)
-n_indiv_all = size(train_data.xM,2)
+n_indiv_all = size(all_data.xM,2)
 UnicodePlots.scatterplot(θMs_true_train[1,:], θMs_true[1,1:n_indiv_all])
 
 # construct a prior on log scale that ranges roughly across 1e.3 to 10
@@ -941,11 +941,13 @@ function compare_ζcorrection(rng_seed = 118)
     chnst12_test = map(chn -> cut2Ms(chn, keysP, keysM; ichains=i_indiv_plot, offset_chains = size(θMs_true_train,2)), chnst);
     # map(keys, chnst12)
     # (chn12, label) = first(zip(chnst12, keys(chnst12)))
-    chn12 = first(chnst12)
-    chn12_test = first(chnst12_test)
-    pairplot(( 
-        PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
-        for (chn12, label) in zip(chnst12, keys(chnst12)))...)
+    () -> begin
+        chn12 = first(chnst12)
+        chn12_test = first(chnst12_test)
+        pairplot(( 
+            PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
+            for (chn12, label) in zip(chnst12, keys(chnst12)))...)
+    end
     sms = map(chn -> summarystats(chn, split_varnames=false), chnst);
     #sm = sms[1]
     stdsP = map(sm -> sm[@vn(θP), stat=:std], sms)
@@ -954,23 +956,24 @@ function compare_ζcorrection(rng_seed = 118)
     stdsM = map(sm -> sm[@vn(θMs), stat=:std], sms)
     i_test = n_indiv_train .+ (1:n_indiv_test)
     i_par = 1
-    i_par = 2
-    mean_label = string(keys(θM)[i_par])
+    #i_par = 2
+    get_MPar_name = (i_par) -> string(keys(θM)[i_par])
+    get_MPar_name(i_par) = get_MPar_name(i_par)
     #fig = Makie.scatter(θMs_true[1,:], meansM.mc_θ_all[1,:])
     fig = Makie.scatter(θMs_true[i_par,1:n_indiv_train], meansM.mc_θ_all[i_par,1:n_indiv_train];
-        axis=(; xlabel=mean_label * " true", ylabel=mean_label * " MC all sites" ))
+        axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel=get_MPar_name(i_par) * " MC all sites" ))
     Makie.ablines!(fig.axis, 0,1)
     Makie.scatter!(fig.axis, θMs_true[i_par,i_test], meansM.mc_θ_all[i_par,i_test], color="maroon")
     fig
     # two inversions yield almost the same mean and also std the train indivs
     #   with a few outliers of larger 
     fig = Makie.scatter(meansM.mc_θ_train[i_par,:], meansM.mc_θ_all[i_par,1:n_indiv_train];
-        axis=(; xlabel="mean(" * mean_label * ") MC train sites", ylabel="mean(" * mean_label * ") MC all sites" ))
+        axis=(; xlabel="mean(" * get_MPar_name(i_par) * ") MC train sites", ylabel="mean(" * get_MPar_name(i_par) * ") MC all sites" ))
     Makie.ablines!(fig.axis, 0,1)
     fig
     #
     fig = Makie.scatter(stdsM.mc_θ_train[i_par,:], stdsM.mc_θ_all[i_par,1:n_indiv_train];
-        axis=(; xlabel="std(" * mean_label * ") MC train sites", ylabel="std(" * mean_label * ") MC all sites" ))
+        axis=(; xlabel="std(" * get_MPar_name(i_par) * ") MC train sites", ylabel="std(" * get_MPar_name(i_par) * ") MC all sites" ))
     Makie.ablines!(fig.axis, 0,1)
     fig
     #
@@ -980,6 +983,8 @@ function compare_ζcorrection(rng_seed = 118)
         hvi_batchall = Val((:allsites,)),
         hvi_batch10th_covar = Val((:covarK2,)),
         hvi_batch10th = Val(()),
+        hvi_batch10th = Val((:init2,)),
+        hvi_neglectcor = Val((:neglect_cor,)),
         )
     combine_scenarios = (scenario::Val{scen}, hvi_scenario::Val{hvi_scen}) where {scen, hvi_scen} = Val((scen..., hvi_scen...))
     scenarios = map(s -> @inferred(combine_scenarios(scenario, s)), hvi_scenarios) 
@@ -987,10 +992,11 @@ function compare_ζcorrection(rng_seed = 118)
     #scenario_comb = @inferred first(Base.tail(scenarios))
     n_sample_pred = 400 #nrow(DataFrame(first(chnst12)))
     rng_seed = 815
+    rng_seed2 = 816
     prob_elbo_dfs = map(scenarios) do scenario_comb
         @info "-- scenario = $scenario_comb"
         local rng1, prob, res_point, res_elbo
-        rng1 = StableRNG(rng_seed)
+        rng1 = :init2 ∈ HVI._val_value(scenario_comb) ? StableRNG(rng_seed2) : StableRNG(rng_seed)
         prob = create_problem(;scenario = scenario_comb)[1]
         # first fit the location
         res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = 200);    
@@ -1083,6 +1089,26 @@ function compare_ζcorrection(rng_seed = 118)
     () -> begin
         save("intermediate/pairplots_test_omitr0.svg", fig_test)
     end
+    # compute and plot sd of hvi inversions
+    stds_hvi = map(probs, res_elbos) do prob, res_elbo
+        # prob = probs[1]
+        # res_elbo = res_elbos[1]
+        hp_agg, hi_agg = HVI.predict_stat(rng1, prob, res_elbo.ϕc;
+            n_sample_pred,
+            );
+        hi_agg.θsM[:,:std,:]
+    end
+    fig = Makie.scatter(θMs_true_train[i_par,:], stdsM.mc_θ_all[i_par,1:n_indiv_train];
+        label = "MC all sites",
+        axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel="std(" * get_MPar_name(i_par) * ")" ));
+    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_batch10th[i_par,:], label = "HVI")
+    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_neglectcor[i_par,:], label = "HVI neglect cor")
+    axislegend(fig.axis, unique=true)
+    fig
+    () -> begin
+        save("intermediate/sdplot_mc_hvi_" * get_MPar_name(i_par) * ".svg", fig)
+    end
+
 end
 
 function interactive_after_sample() 
