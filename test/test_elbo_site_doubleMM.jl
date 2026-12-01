@@ -33,7 +33,8 @@ prob0 = DoubleMM.DoubleMMCase()
 #scenario = Val((:use_Lux,:usePopPBM,:uniscaling,)) # omit covars -> vector site ϕm
 #scenario = Val((:use_Lux,:usePopPBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
 #scenario = Val((:use_Lux,:useSitePBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
-scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) # omit covars, rangescaling
+#scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) 
+scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goes away from truth including r0
 
 
 
@@ -62,7 +63,12 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) # omit covars, rangescal
          fLogLik = get_hybridproblem_neg_logden_obs(prob0; scenario),
          n_indiv_train,
          )
-
+    # for point estimate construct a PBM applicator with n_MC_va = Val(1)
+    # TODO PBModelApplicator for different nMC
+    # TODO replace pbm in fitting function 
+    pbm1 = @inferred get_PBModelApplicator(pbm; n_MC_val = Val(1))  # changing the model applicator
+    @test size(pbm1.θFixm,2) == 1
+    nljoint_args_fix1 =(;nljoint_args_fix..., f! = pbm1)
     h0 = prepare_elbo_helpers(prob0; scenario, ϕc, y_o = indiv_args1.y_o, n_MC);
     h0_point = prepare_elbo_helpers(prob0; scenario, ϕc, y_o = indiv_args1.y_o, n_MC=1);
     approx_spec = get_hybridproblem_HVIApproxSpec(prob0; scenario)
@@ -115,7 +121,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) # omit covars, rangescal
         #n_workers = 3,
         );
     res0_point, gradh0_point = @inferred CP.grad_neg_elbo_sites(
-        h0_point, (;), CP.NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; n_MC_val,
+        h0_point, (;), CP.NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix1; n_MC_val,
         #n_workers = 3,
         )
     function loop_grad_neg_elbo_sites(
@@ -140,7 +146,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) # omit covars, rangescal
         alloc
     end
     alloc_grad_neg_elbo_sites(h0, gradh0, CP.NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; n_MC_val)
-    alloc_grad_neg_elbo_sites(h0_point, gradh0_point, CP.NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; n_MC_val)
+    alloc_grad_neg_elbo_sites(h0_point, gradh0_point, CP.NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix1; n_MC_val)
 end
 
 @testset "grad_neg_elbo_sites_enzyme" begin
@@ -196,6 +202,7 @@ end
     res = CommonSolve.solve(rng, prob, solver, CP.NegLogDensity(); ϕ0c, scenario, 
         epochs=6_000,
         #show_train_loss = Val(true)
+        patience = 50,
         );
     @inferred first(CommonSolve.solve(rng, prob, solver, CP.NegLogDensity(); ϕ0c= res.ϕc, scenario, 
         epochs=1,
@@ -214,10 +221,12 @@ end
     sum(hi -> hi.exp_ladJacTM[], res.h0.helpers_sites)
 
 
-    @test hp.θsP[:,1] ≈ θP_true atol=0.12
+    @test hp.θsP[:,1] ≈ θP_true atol=0.05
     @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
     #hi_agg.θsM .- θMs_true
     () -> begin
+        scatterplot(θMs_true[1,:], hi_agg.θsM[1,:])
+        scatterplot(θMs_true[2,:], hi_agg.θsM[2,:])
         exp.(res.ϕc.ϕqP.μζP)
         #@test exp.(intϕqP(res.ϕ.ϕqP).μζP) ≈ θP_true atol = 0.1
         # run forward
@@ -251,6 +260,7 @@ end
     res_elbo = CommonSolve.solve(rng, prob, solver, CP.NegElbo(); ϕ0c, scenario, 
         epochs=4_000,
         #show_train_loss = Val(true)
+        patience = 50,
         );
     res_elbo.ϕc.ϕqP
     exp.(res_elbo.ϕc.ϕqP.μζP) # ok before
@@ -258,7 +268,7 @@ end
     hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob, res_elbo.ϕc; scenario, n_sample_pred);
     @test eltype(hp_stat[1]) == eltype(hp_stat[2]) == eltype(ϕ0c.ϕqP)
     hp_stat.θsP[1,:]  
-    hp_stat.θsP[2,:]
+    #hp_stat.θsP[2,:]  # fails with :omitr0
     hi_agg_stat.θsM[1,:,1]
     hp = map(x -> x[:,Val(:mean)], hp_stat)
     hi_agg = map(x -> x[:,Val(:mean),:], hi_agg_stat)

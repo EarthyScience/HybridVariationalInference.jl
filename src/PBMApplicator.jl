@@ -80,6 +80,21 @@ end
 get_axis_θP(::Union{PBMPopulationApplicator{AX},PBMPopulationAppSpec{AX}}) where AX = AX[1]
 get_axis_θM(::Union{PBMPopulationApplicator{AX},PBMPopulationAppSpec{AX}}) where AX = AX[2]
 
+function get_PBModelApplicator(app::PBMPopulationApplicator{AXS, AXP}; 
+    n_MC_val::Val{NMC}) where {NMC,AXS, AXP}
+    θFix = app.θFixm[:,1]
+    is_MC = ones(eltype(θFix), NMC)'
+    θFixm = θFix .* is_MC
+    dc = app.θFixm_dc
+    chunk = if length(dc.du) != 0
+        div(length(dc.dual_du), length(dc.du)) - 1
+    else
+        0
+    end
+    θFixm_dc = PAT.DiffCache(θFixm, chunk)
+    PBMPopulationApplicator(app.fθpop!, θFixm, θFixm_dc, Val(AXS), Val(AXP))        
+end
+
 function create_nsite_applicator(app::PBMPopulationApplicator, n_site;
     diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
     ) where chunk
@@ -120,6 +135,7 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     end
     @assert eltype(θsP) == eltype(θsM) == eltype(θFixm_dual) "θsP, θsM, θFixm_dual" *
         " need have the same eltype, but was $((eltype(θsP), eltype(θsM), eltype(θFixm_dual)))"
+    @assert size(θFixm_dual,2) == size(θsM,2) "Fixm must have same number of columns=$(size(θFixm_dual,2)) (MC-runs)  as θsM=$(size(θsM,2))"
     θc = VcatCAs(AXS, CA.getdata(θsP), CA.getdata(θsM), θFixm_dual)
     #xPc = app.int_xP(CA.getdata(xP))
     #xPc = CA.ComponentArray(CA.getdata(xP), AXP, θc.flataxes...)
