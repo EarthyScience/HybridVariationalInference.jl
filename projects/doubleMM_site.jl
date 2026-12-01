@@ -504,6 +504,7 @@ n_indiv = size(θMs_true,2)
 n_indiv_all = size(all_data.xM,2)
 n_obs, n_indiv_all = size(all_data.y_o)
 n_indiv_train = size(train_data.y_o,2)
+n_indiv_test = size(test_data[1],2)
 # UnicodePlots.scatterplot(θMs_true_train[1,:], θMs_true[1,1:n_indiv_train])
 
 # construct a prior on log scale that ranges roughly across 1e.3 to 10
@@ -1036,7 +1037,6 @@ function compare_ζcorrection(rng_seed = 118)
             (DataFrame(hi_agg_samp.θsM[:,:,i]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i")) for i in i_indiv_plot)...,
         );
         _, batchsize = get_hybridproblem_n_indiv_train_and_batch(prob0)
-        n_indiv_test = size(test_data[1],2)
         # if (n_indiv_test % batchsize) != 0
         #     @warn("Number of siztes in testdata=$n_indiv_test is not a "*
         #         "multiple of problems batchsize=$batchsize. Using all sites as " *
@@ -1105,39 +1105,46 @@ function compare_ζcorrection(rng_seed = 118)
     end
     #
     # compute and plot sd of hvi inversions at training sites
-    stds_hvi = map(probs, res_elbos) do prob, res_elbo
+    stats_hvi = map(probs, res_elbos) do prob, res_elbo
         # prob = probs[1]
         # res_elbo = res_elbos[1]
-        hp_agg, hi_agg = HVI.predict_stat(rng1, prob, res_elbo.ϕc; n_sample_pred, );
-        (; ζsM = hi_agg.ζsM[:,:std,:], θsM = hi_agg.θsM[:,:std,:])
+        hp_agg, hi_agg = HVI.predict_stat(rng, prob, res_elbo.ϕc; n_sample_pred, 
+            keys_stat = (:mean, :std),);
+        (; hi_agg.ζsM, hi_agg.θsM)
     end
-    means_hvi = map(probs, res_elbos) do prob, res_elbo
-        hp_agg, hi_agg = HVI.predict_stat(rng1, prob, res_elbo.ϕc; n_sample_pred,);
-        (; ζsM = hi_agg.ζsM[:,:mean,:], θsM = hi_agg.θsM[:,:mean,:])
-    end
-    ζsMs = map(probs, res_elbos) do prob, res_elbo
-        hp_agg, hi_agg = HVI.predict_point(prob, res_elbo.ϕc; scenario);
-        hi_agg.ζsM
+    stats_hvi_test = map(probs, res_elbos) do prob, res_elbo
+        hp_agg, hi_agg = HVI.predict_stat(rng, prob, res_elbo.ϕc, test_data; n_sample_pred, 
+            keys_stat = (:mean, :std),);
+        (; hi_agg.ζsM, hi_agg.θsM)
     end
     fig = Makie.scatter(θMs_true_train[i_par,:], stdsM.mc_θ_all[i_par,1:n_indiv_train];
         label = "MC all sites",
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel="std(" * get_MPar_name(i_par) * ")" ));
-    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_batch10th.θsM[i_par,:], label = "HVI")
-    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stds_hvi.hvi_neglectcor.θsM[i_par,:], label = "HVI neglect cor")
+    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stats_hvi.hvi_batch10th.θsM[i_par,:std,:], label = "HVI")
+    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stats_hvi.hvi_neglectcor.θsM[i_par,:std,:], label = "HVI neglect cor")
     axislegend(fig.axis, unique=true)
     fig
+    fig_test = Makie.scatter(θMs_true_test[i_par,:], stdsM.mc_θ_all[i_par,i_test];
+        label = "MC all sites",
+        axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel="std(" * get_MPar_name(i_par) * ")" ));
+    Makie.scatter!(fig_test.axis, θMs_true_test[i_par,:], stats_hvi_test.hvi_batch10th.θsM[i_par,:std,:], label = "HVI")
+    Makie.scatter!(fig_test.axis, θMs_true_test[i_par,:], stats_hvi_test.hvi_neglectcor.θsM[i_par,:std,:], label = "HVI neglect cor")
+    axislegend(fig_test.axis, unique=true)
+    fig_test
     () -> begin
         save("intermediate/sdplot_mc_hvi_" * get_MPar_name(i_par) * ".svg", fig)
+        save("intermediate/sdplot_mc_hvi_test_" * get_MPar_name(i_par) * ".svg", fig_test)
     end
     #
     # scatterplot(log.(θMs_true_train[i_par,:]), means_hvi.hvi_batch10th.ζsM[i_par, :])
     #
     i_par = 2
-    fig = Makie.scatter(log.(θMs_true_train[i_par,:]), stdsζM.mc_θ_all[i_par,1:n_indiv_train];
+    _x = log.(θMs_true_train[i_par,:])
+    fig = Makie.scatter(_x, stdsζM.mc_θ_all[i_par,1:n_indiv_train];
         label = "MC train sites",
         axis=(; xlabel="log(" * get_MPar_name(i_par) * ") true", ylabel="std(log(" * get_MPar_name(i_par) * "))" ));
-    Makie.scatter!(fig.axis, ζsMs.hvi_batch10th[i_par,:], stds_hvi.hvi_batch10th.ζsM[i_par,:], label = "HVI")
-    Makie.scatter!(fig.axis, ζsMs.hvi_neglectcor[i_par,:], stds_hvi.hvi_neglectcor.ζsM[i_par,:], label = "HVI neglect cor")
+    Makie.scatter!(fig.axis, _x, stats_hvi.hvi_batch10th.ζsM[i_par,:std,:], label = "HVI")
+    Makie.scatter!(fig.axis, _x, stats_hvi.hvi_neglectcor.ζsM[i_par,:std,:], label = "HVI neglect cor")
     axislegend(fig.axis, unique=true)
     fig
     () -> begin
