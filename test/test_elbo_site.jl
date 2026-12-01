@@ -96,15 +96,16 @@ isUsingSimpleChains = false
     #
     #cor_ends = (P = [n_θP], M = [2, n_θM])
     cor_ends = (P = [2, n_θP], M = [n_θM])
+    μζP = [-1, 0, 1.0]
+    @assert length(μζP) == n_θP
     ϕqPc1 = CA.ComponentVector(
-        μζP = [-1, 0, 1.0], 
-        logσ_ζP = ones(n_MC) .* log(0.01),
+        μζP = μζP, 
+        logσ_ζP = ones(n_θP) .* log(0.01),
         ρsP = [0.1],
         )
     ϕqIc1 = CA.ComponentVector(
-        #logσ_ζM = ones(n_MC) .* log(0.02),
-        logσ_ζM = log.([0.02, 0.06, 0.04]),
-        ρsM = [0.1, 0.2, 0.3],
+        logσ_ζM = log.([0.02, 0.06, 0.04]), # make sure of length n_θM
+        ρsM = [0.1, 0.2, 0.3], 
         )
     ϕqP = ϕqP2 = CA.getdata(ϕqPc1)
     ϕqI = CA.getdata(ϕqIc1)

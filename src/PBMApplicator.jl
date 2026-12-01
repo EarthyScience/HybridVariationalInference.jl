@@ -98,16 +98,6 @@ function get_PBModelApplicator(app::PBMPopulationApplicator{AXS, AXP};
     PBMPopulationApplicator(app.fθpop!, θFixm, θFixm_dc, Val(AXS), Val(AXP))        
 end
 
-function create_nsite_applicator(app::PBMPopulationApplicator, n_site;
-    diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
-    ) where chunk
-    app
-    # is_MC = ones(eltype(app.θFixm), n_MC)'
-    # θFixm = CA.getdata(app.θFixm[:,1]) .* is_MC
-    # θFixm_dc = PAT.DiffCache(θFixm, chunk)
-    # PBMPopulationApplicator(app.fθpop!, θFixm, θFixm_dc, app.axθcomp, app.ax_xP)        
-end
-
 # single site, severl MC
 function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
     θsP::AbstractMatrix, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}

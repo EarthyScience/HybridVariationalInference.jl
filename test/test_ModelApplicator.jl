@@ -44,7 +44,7 @@ end;
     r = logistic.(randn(5)) # 0..1
     σ = fill(2.0, 5)
     μ = collect(exp.(1.0:5.0)) # different magnitudes
-    g = NormalScalingModelApplicator(app, μ, σ, 1:0)
+    g = NormalScalingModelApplicator(app, μ, σ, nothing)
     y = g(r, eltype(μ)[])
     p = normcdf.(μ, σ, y)
     #hcat(r, p)

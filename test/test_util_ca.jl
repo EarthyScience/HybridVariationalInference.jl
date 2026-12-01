@@ -4,6 +4,7 @@ using HybridVariationalInference: HybridVariationalInference as CP
 using ComponentArrays: ComponentArrays as CA
 import StaticArrays as SA
 using DataFrames
+import Random
 
 @testset "compose_axes" begin
     @test (@inferred CP._add_interval(;ranges=(Val(1:3),), length = Val(2))) == (Val(1:3), Val(4:5))
@@ -90,7 +91,7 @@ end
         y = zeros(5)
     )
     ϕc_cv = CA.ComponentVector(ϕc)
-    rand!(ϕc_cv)
+    Random.rand!(ϕc_cv)
     CP.copyto_nested!(ϕc, ϕc_cv)
     @test ϕc.x == ϕc_cv.x
     @test ϕc.params.nested.a == ϕc_cv.params.nested.a

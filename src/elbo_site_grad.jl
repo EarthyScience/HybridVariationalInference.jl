@@ -97,8 +97,10 @@ function grad_neg_elbo_sites(
         n_MC_val)
     hw_channel = gradh.hw_channel
     #
-    set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
-    h.ζsP .= h.μζP .+ h.ζsP_resid
+    if length(h.μζP) != 0
+        set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
+        h.ζsP .= h.μζP .+ h.ζsP_resid
+    end
     g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode) 
     @assert all(isfinite.(h[ϕms_buffer_key]))
     ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
@@ -178,13 +180,14 @@ function grad_neg_elbo_sites(
     #
     # pullback_add_resids! = get_pullback_add_resids!(h.ζsP; n_θP, n_MC)
     # pullback_add_resids!(gradh.dμζP, gradh.dζsP_resid, gradh.∂ζP, h.ζsP, h.μζP, h.ζsP_resid)
-    #
-    pullack_set_ζsP!(gradh.dϕqPc, loss_mode,
-        gradh.dμζP, gradh.dζsP_resid, 
-        gradh.∂elbo_∂logσ_ζP,
-        gradh,
-        h.μζP, h.ζsP_resid, h.logσ_ζP, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers,
-        )
+    if length(h.μζP) != 0
+        pullack_set_ζsP!(gradh.dϕqPc, loss_mode,
+            gradh.dμζP, gradh.dζsP_resid, 
+            gradh.∂elbo_∂logσ_ζP,
+            gradh,
+            h.μζP, h.ζsP_resid, h.logσ_ζP, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers,
+            )
+    end
     # need same names as in ϕ for Optimizer
     if !all(isfinite.(gradh.dϕg)) || !all(isfinite.(gradh.dϕqPc)) || !all(isfinite.(gradh.dϕqIc)) 
         error("encountered noninfite gradient")

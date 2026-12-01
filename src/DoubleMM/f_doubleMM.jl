@@ -345,6 +345,7 @@ function HVI.get_hybridproblem_PBModelSpec(prob::DoubleMMCase; scenario::Val{sce
     elseif (:useSitePBM ∈ scen)
         PBMPopulationAppSpec(f_doubleMM!; pt.θP, pt.θM, θFix, xPvec)     
     else
+        @show scenario
         error("implement get_hybridproblem_PBModelSpec for DoubleMMCase for other applicators")
         n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
         PBMPopulationApplicatorTr(f_doubleMM_sites, n_batch; pt.θP, pt.θM, θFix, xPvec)

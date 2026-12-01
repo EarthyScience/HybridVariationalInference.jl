@@ -6,13 +6,11 @@ using StatsFuns
 using Bijectors
 
 using MLDataDevices
-import CUDA, cuDNN
+#import CUDA, cuDNN
 using Zygote
 
 gdev = gpu_device()
 cdev = cpu_device()
-
-
 
 x = [0.1, 0.2, 0.3, 0.4]
 
@@ -33,7 +31,7 @@ with_logabsdet_jacobian(bs_Exp, x )
     bs = bs_elexp # is allocating ? 
     bs = bs_Exp 
     bs = Stacked((b_Exp,identity), (1:3,4:4))
-    #y = similar(x)
+    y = similar(x)
     lad = zero(eltype(x))
     y_true, logjac_true = with_logabsdet_jacobian(bs, x)
 
@@ -52,7 +50,7 @@ with_logabsdet_jacobian(bs_Exp, x )
     #@profview_allocs loop_bsExp(10_000, y, bs, x)
 
     xs6 = repeat(x, 1, 6)
-    xs = xs1[:, 1:5]  # test view
+    xs = xs6[:, 1:5]  # test view
     ys = similar(xs)
     (ys, logjac) = CP.with_logabsdet_jacobian_stacked!(ys, bs, xs)
     @test ys[:,end] == y_true

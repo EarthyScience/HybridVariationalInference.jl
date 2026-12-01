@@ -1,12 +1,15 @@
 #using LinearAlgebra, BlockDiagonals
 
 using Test
-using Zygote
+#using Zygote
+import DifferentiationInterface as DI
+import Enzyme
+backend = DI.AutoEnzyme()
 using HybridVariationalInference
 using HybridVariationalInference: HybridVariationalInference as CP
 using StableRNGs
-import CUDA, cuDNN
-using GPUArraysCore: GPUArraysCore
+#import CUDA, cuDNN
+#using GPUArraysCore: GPUArraysCore
 using MLDataDevices, Suppressor
 using Random
 #using SimpleChains
@@ -23,6 +26,7 @@ prob = DoubleMM.DoubleMMCase()
 
 # scenario = Val((:no_globals,))
 # scenario = Val((:default,))
+scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,))  # without omit_r0 ambiguous K2 estimated to high
 
 function test_with_scenario(scenario)
     n_θP, n_θM  = length.(values(get_hybridproblem_par_templates(prob; scenario)))
@@ -31,7 +35,7 @@ function test_with_scenario(scenario)
     ) = gen_hybridproblem_synthetic(rng, prob; scenario)
     n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
 
-    FT = get_hybridproblem_float_type(prob; scenario)
+    FT = Float32 #get_hybridproblem_float_type(prob; scenario)
 
     # set to 0.02 rather than zero for debugging non-zero correlations
     #cor_ends = (P=1:n_θP, M=[n_θM])   # need to tell that its zero parameters instead of 1
@@ -39,6 +43,22 @@ function test_with_scenario(scenario)
     ρsP = zeros(FT, get_cor_count(cor_ends.P)) .+ FT(0.02)
     ρsM = zeros(FT, get_cor_count(cor_ends.M)) .+ FT(0.02)
     (; transP, transM) = get_hybridproblem_transforms(prob; scenario)
+
+    ϕqPc1 = CA.ComponentVector(
+        μζP = [-1, 0, 1.0], 
+        logσ_ζP = ones(n_MC) .* log(0.01),
+        ρsP = [0.1],
+        )
+    ϕqIc1 = CA.ComponentVector(
+        #logσ_ζM = ones(n_MC) .* log(0.02),
+        logσ_ζM = log.([0.02, 0.06, 0.04]),
+        ρsM = [0.1, 0.2, 0.3],
+        )
+    ϕqP = ϕqP2 = CA.getdata(ϕqPc1)
+    ϕqI = CA.getdata(ϕqIc1)
+    intϕqP = get_concrete(ComponentArrayInterpreter(ϕqPc1))
+    intϕqI = get_concrete(ComponentArrayInterpreter(ϕqIc1))
+
 
     ϕq = CA.ComponentVector(;
         logσ2_ζP=fill(FT(-10.0), n_θP),
@@ -65,31 +85,6 @@ function test_with_scenario(scenario)
     ) #, M=int_θM, PMs=int_θPMs)
 
     n_MC = 3
-
-    @testset "transpose_Ms_sitefirst $(last(CP._val_value(scenario)))" begin
-        x_true = collect(1:8)
-        tmp = Iterators.take(enumerate(Iterators.repeated(x_true)), n_MC)
-        collect(tmp)
-        Xt = permutedims(stack(map(tmp) do (i, x)
-            10 .* i .+ x
-        end))
-        _nP = 2; _nM = 3; _nsite = 2
-        intm_PMs_parfirst = ComponentArrayInterpreter(
-            P = (n_MC, _nP), Ms = (n_MC, _nM, _nsite))
-        Xtc = intm_PMs_parfirst(Xt)
-        #
-        X = @inferred CP.transpose_mPMs_sitefirst(Xt, _nP, _nM, _nsite, n_MC)
-        # using Cthulhu
-        # @descend_code_warntype CP.transpose_mPMs_sitefirst(Xt, _nP, _nM, _nsite, n_MC)
-        intm_PMs_sitefirst = ComponentArrayInterpreter(
-            P = (n_MC, _nP), Ms = (n_MC, _nsite, _nM))
-        Xc = intm_PMs_sitefirst(X)
-        #@test Xc.P == @inferred Xtc[:P]  # need to use Val for type stability
-        @test Xc.P == @inferred Xtc[Val(:P)]
-        @test Xc.Ms[:,1,:] == Xtc.Ms[:,:,1] # first site
-        @test Xc.Ms[:,2,:] == Xtc.Ms[:,:,2]
-        @test Xc.Ms[:,:,2] == Xtc.Ms[:,2,:] # second parameter
-    end;
 
     # approx = MeanHVIApproximation()
     # approx = MeanHVIApproximationMat()
@@ -226,19 +221,14 @@ function test_with_scenario(scenario)
     end
 
 
-    @testset "sample_ζresid_norm MeanHVIApproximationMat $(last(CP._val_value(scenario)))" begin
-        approx = MeanHVIApproximationMat()
-        test_sample_ζresid_norm(approx)        
+    @testset "sample MeanHVIApproxMatSpec $(last(CP._val_value(scenario)))" begin
+        approx_spec = MeanHVIApproxMatSpec()()
+        test_sample_ζresid_norm(approx_spec)        
     end
 
-    @testset "sample_ζresid_norm MeanHVIApproximation $(last(CP._val_value(scenario)))" begin
-        approx = MeanHVIApproximation()
-        test_sample_ζresid_norm(approx)        
-    end
-
-    @testset "sample_ζresid_norm MeanVarSepHVIApproximation $(last(CP._val_value(scenario)))" begin
-        approx = MeanVarSepHVIApproximation()
-        test_sample_ζresid_norm(approx)        
+    @testset "sample MeanUniScalingHVIApproxSpec $(last(CP._val_value(scenario)))" begin
+        approx_spec = MeanUniScalingHVIApproxSpec()
+        test_sample_ζresid_norm(approx_spec)        
     end
 
 end

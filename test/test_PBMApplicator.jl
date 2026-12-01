@@ -2,9 +2,10 @@ using Test
 using HybridVariationalInference
 using ComponentArrays: ComponentArrays as CA
 
-import Zygote
+#import Zygote
 
-using MLDataDevices, CUDA, cuDNN, GPUArraysCore
+using MLDataDevices
+#import CUDA, cuDNN, GPUArraysCore
 
 f_pop = function(θsc, xPc)
     local n_obs = size(xPc, 1)
