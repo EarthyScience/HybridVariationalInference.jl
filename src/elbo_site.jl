@@ -43,8 +43,8 @@ function neg_elbo_sites!(
     xM = indiv_args.xM; r2end = 2:length(indiv_args)
     nljoint_args_inds = NamedTuple{keys(indiv_args)[r2end]}(values(indiv_args)[r2end])
     @assert size(rnormPM.P) == size(h.ζsP)
-    use_dc = h.helpers_sites[1].ζsM isa PAT.DiffCache
-    n_θM, n_MC = use_dc ? size(h.helpers_sites[1].ζsM.du) : size(h.helpers_sites[1].ζsM)
+    use_dc = h.helpers_indiv[1].ζsM isa PAT.DiffCache
+    n_θM, n_MC = use_dc ? size(h.helpers_indiv[1].ζsM.du) : size(h.helpers_indiv[1].ζsM)
     @assert size(rnormPM.M[1]) == (n_θM, n_MC)
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
@@ -81,11 +81,11 @@ function neg_elbo_sites!(
         compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, 
         ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch) 
     end
-    #res_site = map(compute_nelboi_z!, loss_mode, h.helpers_sites, rnormPM.M, i_sites_train, ϕm_it)
+    #res_site = map(compute_nelboi_z!, loss_mode, h.helpers_indiv, rnormPM.M, i_sites_train, ϕm_it)
     #MAYBE: distributed mapreduce: 
     #   https://docs.julialang.org/en/v1/stdlib/Distributed/#Distributed.@distributed
     #   https://github.com/SupaeroDataScience/DE/blob/main/notebooks/Introduction%20to%20MapReduce.ipynb
-    elbo_z = mapreduce(compute_nelboi_z_cl!, +, h.helpers_sites, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it)
+    elbo_z = mapreduce(compute_nelboi_z_cl!, +, h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it)
     # E = sum(x -> x.E, res_site)
     # loglik = sum(x -> x.loglik, res_site)
     # costTrans = sum(x -> x.costTrans, res_site)
@@ -237,8 +237,8 @@ function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec,
         y_buffer = Matrix{TF}(undef, n_obs, n_MC),
         sample_buffers = prepare_ind_sample_buffers(approx_spec, cor_ends.M, template_TF),
     ) for i in 1:n_indiv_batch]
-    helpers_sites = use_dc ? map(hi -> map_leaves_nt(x -> x isa AbstractArray ? PAT.DiffCache(x, chunk) : x, hi),his) : his
-    #hi1 = first(helpers_sites)
+    helpers_indiv = use_dc ? map(hi -> map_leaves_nt(x -> x isa AbstractArray ? PAT.DiffCache(x, chunk) : x, hi),his) : his
+    #hi1 = first(helpers_indiv)
     h = (;
         ζsP = Matrix{TF}(undef, n_θP, n_MC),
         μζP = Vector{TF}(undef, n_θP),
@@ -253,7 +253,7 @@ function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec,
         xMP = Matrix{TG}(undef, (n_cov + n_covP), n_MC * n_indiv_batch),
         sample_buffers = prepare_sample_buffers(approx_spec, cor_ends.P, template_TF),
         #diffchunk,
-        helpers_sites,
+        helpers_indiv,
     )
 end
 
@@ -263,10 +263,10 @@ function prepare_elbo_helpers(h::NamedTuple, prob::AbstractHybridProblem; scenar
     prepare_elbo_helpers(h; approx_spec, cor_ends, kwargs...)
 end
 
-# update exisitng helpers for new n_MC or new n_site, but keep existing buffers and diffcache
+# update exisitng helpers for new n_MC or new n_indiv, but keep existing buffers and diffcache
 function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec, cor_ends, 
     n_MC = size(h.ζsP,2), 
-    n_site = length(h.helpers_sites),
+    n_indiv = length(h.helpers_indiv),
     use_diff_cache::Val{use_dc} = Val(true),
     diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
     ) where {use_dc, chunk}
@@ -277,7 +277,7 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
     template_TF = h.ζsP
     TF = eltype(template_TF)
     TG = eltype(h.xMP)
-    hi = h.helpers_sites[1]
+    hi = h.helpers_indiv[1]
     n_θM = size(hi.ζsM.du, 1)
     n_obs = size(hi.y.du, 1)
 
@@ -291,31 +291,31 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
         # TODO move buffers to Channel object
         y_buffer = Matrix{TF}(undef, n_obs, n_MC),
         sample_buffers = prepare_ind_sample_buffers(approx_spec, cor_ends.M, template_TF),
-    ) for i in 1:n_site]
-    helpers_sites = use_dc ? map(hi -> map_leaves_nt(x -> x isa AbstractArray ? PAT.DiffCache(x, chunk) : x, hi),his) : his
-    #hi = helpers_sites[1]
+    ) for i in 1:n_indiv]
+    helpers_indiv = use_dc ? map(hi -> map_leaves_nt(x -> x isa AbstractArray ? PAT.DiffCache(x, chunk) : x, hi),his) : his
+    #hi = helpers_indiv[1]
     h = (;
         ζsP = Matrix{TF}(undef, n_θP, n_MC),
         μζP = Vector{TF}(undef, n_θP),
         ζsP_resid = Matrix{TF}(undef, n_θP, n_MC),
         θsP = Matrix{TF}(undef, n_θP, n_MC),
         logσ_ζP = Vector{TF}(undef, n_θP),
-        ϕms = Matrix{TF}(undef, n_M, n_site),        
-        ϕms_mcs = Array{TF,3}(undef, n_M, n_MC, n_site),
+        ϕms = Matrix{TF}(undef, n_M, n_indiv),        
+        ϕms_mcs = Array{TF,3}(undef, n_M, n_MC, n_indiv),
         sum_logσ_ζP = Ref(zero(TF)),
         exp_ladJacTP = Ref(zero(TF)),
-        ϕms_mcs2D_buffer = Matrix{TF}(undef, n_M, n_MC * n_site),        
-        xMP = Matrix{TG}(undef, (n_covXP), n_MC * n_site),
+        ϕms_mcs2D_buffer = Matrix{TF}(undef, n_M, n_MC * n_indiv),        
+        xMP = Matrix{TG}(undef, (n_covXP), n_MC * n_indiv),
         sample_buffers = prepare_sample_buffers(approx_spec, cor_ends.P, template_TF),
         #diffchunk,
-        helpers_sites,
+        helpers_indiv,
     )
 end
 
 function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix, pbm_covar_indices;
     n_ϕg
     )
-    n_cov, n_site = size(xM)
+    n_cov, n_indiv = size(xM)
     n_covP = isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
     n_θP, n_MC = size(h.ζsP)
     n_M = size(h.ϕms, 1)
@@ -323,12 +323,12 @@ function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix, pbm_covar_indices
     @assert size(h.θsP) == (n_θP, n_MC )
     #@assert size(h.dϕg) == (n_ϕg,)
     @assert size(h.logσ_ζP) == (n_θP,)
-    @assert size(h.ϕms) == (n_M, n_site)
-    @assert size(h.ϕms_mcs) == (n_M, n_MC, n_site)
-    @assert size(h.xMP) == ((n_cov + n_covP), n_MC * n_site) 
+    @assert size(h.ϕms) == (n_M, n_indiv)
+    @assert size(h.ϕms_mcs) == (n_M, n_MC, n_indiv)
+    @assert size(h.xMP) == ((n_cov + n_covP), n_MC * n_indiv) 
     #
-    @assert length(h.helpers_sites) == n_site
-    hi = h.helpers_sites[1]
+    @assert length(h.helpers_indiv) == n_indiv
+    hi = h.helpers_indiv[1]
     n_θM = size(hi.ζsM.du, 1)
     n_obs = size(hi.y.du, 1)
     @assert size(hi.ζsM.du) == (n_θM, n_MC)
@@ -369,8 +369,8 @@ end
 @inline view_ϕm(ϕm::AbstractVector, r::Union{Colon,UnitRange{Int}}) = view(ϕm, r)
 prepare_ind_sample_buffers(approx::Union{DiagonalHVIApproxSpec}, cor_endsM, template_TF) = (;)
 
-# if pbm_covar_indices is nothing, return only a Matrix (n_m x n_site)
-# otherwise return an Array (n_m x n_MC x n_site)
+# if pbm_covar_indices is nothing, return only a Matrix (n_m x n_indiv)
+# otherwise return an Array (n_m x n_MC x n_indiv)
 function g_apply_oop(ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
     ζsP::AbstractMatrix{TF}, pbm_covar_indices::Nothing, 
     g::AbstractModelApplicator,
@@ -391,7 +391,7 @@ function g_apply_oop(ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG},
         # Reshape to (n_rows × 1 × n_cols) then repeat n_MC times along dim 2
         ϕms = repeat(reshape(ϕm1, size(ϕm1, 1), 1, size(ϕm1, 2)), 1, n_MC, 1)        
     else
-        n_cov, n_site = size(xM)
+        n_cov, n_indiv = size(xM)
         n_θP, n_MC = size(ζsP)
         ζsPc = if eltype(xM) !== eltype(ζsP)
             convert.(eltype(xM), ζsP[pbm_covar_indices,:]) 
@@ -399,11 +399,11 @@ function g_apply_oop(ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG},
             ζsP[pbm_covar_indices,:] # know that ζsPc and xMP not modified no copy needed
         end
         # repeat driver columns each n_MC times
-        # repeat global parameters matrix n_site times
-        # to run the ML model once for n_MC x n_site inputs
-        xMP = vcat(repeat(xM, inner = SA.SA[1, n_MC]), repeat(ζsPc, 1, n_site))
+        # repeat global parameters matrix n_indiv times
+        # to run the ML model once for n_MC x n_indiv inputs
+        xMP = vcat(repeat(xM, inner = SA.SA[1, n_MC]), repeat(ζsPc, 1, n_indiv))
         ϕm_long = apply_model(g, xMP, ϕg; is_testmode)
-        ϕm = reshape(ϕm_long, :, n_MC, n_site)
+        ϕm = reshape(ϕm_long, :, n_MC, n_indiv)
     end
 end
 
@@ -416,11 +416,11 @@ function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::Abstract
     ϕms_mcs2D_buffer = nothing, # only required for pbm_covar_indices not nothing
     ) where {TG, TF}
         # use only one MC sample but fake covariates (using zero g inputs)
-        n_site = size(ϕm,2)
+        n_indiv = size(ϕm,2)
         n_cov = size(xM, 1)
         n_covP = length(pbm_covar_indices)        
         @assert size(xMP,1) == n_cov + n_covP
-        @inbounds for i in 1:n_site
+        @inbounds for i in 1:n_indiv
             # Copy xM block
             # for each site i there are n_MC columns, j, with the same xM
             for k in 1:n_cov
@@ -431,7 +431,7 @@ function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::Abstract
                 xMP[n_cov + k, i] = zero(TG) #TG === TF ? ζsP[idx,i] : convert(TG, ζsP[idx,i])
             end
         end        
-        apply_model!(ϕm, g, @view(xMP[:,1:n_site]), ϕg; is_testmode) # allocates view
+        apply_model!(ϕm, g, @view(xMP[:,1:n_indiv]), ϕg; is_testmode) # allocates view
         return nothing
 end
 function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
@@ -450,7 +450,7 @@ function g_apply!(ϕm::AbstractArray{TF,3}, ϕg::AbstractVector{TG}, xM::Abstrac
     ϕms_mcs2D_buffer = reshape(ϕm, size(ϕm,1), :) # allocates 48 bytes for an escaping view, preallocate 
     ) where {TG, TF}
     update_xMP!(xMP, xM, ζsP, pbm_covar_indices)
-    #stack the n_site * n_MC and copy back to array afterwards, if view points to other
+    #stack the n_indiv * n_MC and copy back to array afterwards, if view points to other
     if pointer(parent(ϕms_mcs2D_buffer)) != pointer(parent(ϕm))
         # if supplied a preallocated array (rather than using the default view) theń copy
         copyto!(ϕms_mcs2D_buffer, ϕm) # in order to call apply_model only once, stack n_sites * n_MC
@@ -465,10 +465,10 @@ function update_xMP!(xMP::AbstractMatrix{TG},
     xM::AbstractMatrix{TG}, ζsP::AbstractMatrix{TF}, pbm_covar_indices::AbstractVector{<:Number}
     ) where {TG, TF}
     n_θP, n_MC = size(ζsP)
-    n_cov, n_site = size(xM)
+    n_cov, n_indiv = size(xM)
     n_covP = length(pbm_covar_indices)
-    @assert size(xMP) == ((n_cov + n_covP) , n_site * n_MC)
-    @inbounds for i in 1:n_site
+    @assert size(xMP) == ((n_cov + n_covP) , n_indiv * n_MC)
+    @inbounds for i in 1:n_indiv
         for j in 1:n_MC
             # Copy xM block
             # for each site i there are n_MC columns, j, with the same xM
@@ -500,10 +500,10 @@ function update_xMP!(xMP::AbstractMatrix{TG},
     xM::AbstractMatrix{TG}, ζP::AbstractVector{TF}, pbm_covar_indices::AbstractVector{<:Number}
     ) where {TG, TF}
     (n_θP,) = size(ζP)
-    n_cov, n_site = size(xM)
+    n_cov, n_indiv = size(xM)
     n_covP = length(pbm_covar_indices)
-    @assert size(xMP) == ((n_cov + n_covP) , n_site)
-    @inbounds for i in 1:n_site
+    @assert size(xMP) == ((n_cov + n_covP) , n_indiv)
+    @inbounds for i in 1:n_indiv
         # Copy xM block
         for k in 1:n_cov
             xMP[k, i] = xM[k, i]

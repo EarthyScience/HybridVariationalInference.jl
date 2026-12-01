@@ -42,7 +42,8 @@ end
 @functor PBMPopulationApplicator (θFixm, rep_fac)
 
 """
-    PBMPopulationApplicator(fθpop!, n_site; θP, θM, θFix, xPvec)
+    PBMPopulationApplicator(fθpop!, n_MC; θP, θM, θFix, xPvec),
+    diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8))
 
 Construct AbstractPBMApplicator from process-based model `fθ` that computes predictions
 across `n_MC` parameterizations.
@@ -60,6 +61,8 @@ can be column-indexed by Symbols.
 - `θM`: `ComponentVector` template of individual process model parameters
 - `θFix`: `ComponentVector` of actual fixed process model parameters
 - `xPvec`: `ComponentVector` template of model drivers for a single site
+optional
+- diffchunk = ForwardDiff.Chunk(8))
 """
 function PBMPopulationApplicator(fθpop!, n_MC:: Integer; 
     θP::CA.ComponentVector{FT}, θM::CA.ComponentVector, θFix::CA.ComponentVector, 

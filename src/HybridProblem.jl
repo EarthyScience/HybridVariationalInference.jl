@@ -15,7 +15,7 @@ Fields:
   `(xM, xP, y_o, y_unc, itrain_sites)`: covariates, model drivers, observations, 
   observation uncertainties and index of provided sites.
 - `test_data::Tuple of the same form as with `train_dataloader` for testset data.
-- `n_covar::Int`, `n_site::Int`, `n_batch::Int`: number covariates,
+- `n_covar::Int`, `n_indiv::Int`, `n_batch::Int`: number covariates,
   number of sites, and number of sites within one batch
 - `cor_ends::NamedTuple`: block structure in correlations, 
   defaults to  `(P = [length(θP)], M = [length(θM)])`
@@ -39,7 +39,7 @@ struct HybridProblem <: AbstractHybridProblem
     cor_ends::@NamedTuple{P::Vector{Int}, M::Vector{Int}} # = (P=(1,),M=(1,))
     train_dataloader::Any   # MLUtils.DataLoader, but may be different such as WeightedDataLoader
     test_data::NamedTuple
-    n_site::Int
+    n_indiv::Int
     n_batch::Int
     pbm_covars::NTuple{_N, Symbol} where _N
     approx::Union{AbstractHVIApproximation, AbstractHVIApproxSpec}
@@ -59,7 +59,7 @@ struct HybridProblem <: AbstractHybridProblem
             transP::Stacked,
             train_dataloader,
             test_data::NamedTuple,
-            n_site::Int,
+            n_indiv::Int,
             n_batch::Int;
             cor_ends::NamedTuple = (P = [length(θP)], M = [length(θM)]),
             pbm_covars::NTuple{N,Symbol} = (),
@@ -69,7 +69,7 @@ struct HybridProblem <: AbstractHybridProblem
     ) where N
         prob = new(
             θP, θM, f_batch, g, ϕg, priors, py, transM, transP, cor_ends, 
-            train_dataloader, test_data, n_site, n_batch, pbm_covars, 
+            train_dataloader, test_data, n_indiv, n_batch, pbm_covars, 
             approx, penalty_computer, ranef)
         check_hybridproblem_par_templates(prob)
         prob
@@ -77,7 +77,7 @@ struct HybridProblem <: AbstractHybridProblem
 end
 
 # """
-#     init_hybrid_ϕq(θP, θM, transP; cor_ends, n_site)
+#     init_hybrid_ϕq(θP, θM, transP; cor_ends, n_indiv)
 
 # Initialize the non-ML parameter vector.    
 # """
@@ -87,13 +87,13 @@ end
 #     θM::CA.ComponentVector,
 #     transP::Stacked,
 #     cor_ends::NamedTuple = (P = [length(θP)], M = [length(θM)]);
-#     n_site::Integer,
+#     n_indiv::Integer,
 #     # need dummy, so that ϕq.ranef is a ComponentVector rather than plain Array
 #     ϕq_ranef::CA.ComponentVector = CA.ComponentVector{eltype(θM)}(dummy=θM[1:0]),
 #     kwargs...,
 # )
 #     FT = promote_type(eltype(θP), eltype(θM))
-#     (;ϕqc, approx) = init_hybrid_ϕunc(approx, cor_ends, zero(FT); θM, n_site, kwargs...)
+#     (;ϕqc, approx) = init_hybrid_ϕunc(approx, cor_ends, zero(FT); θM, n_indiv, kwargs...)
 #     ϕqc = CA.ComponentVector(ϕqc; ranef = ϕq_ranef)
 #     ϕqP = update_μP_by_θP(ϕqc, θP, transP)
 #     (;ϕqc = ϕqP, approx)
@@ -143,7 +143,7 @@ function update_hybridProblem(prob::AbstractHybridProblem; scenario,
     if ranef != get_hybridproblem_ranef(prob; scenario)
         # when ranef has been updated, create new default parameter vector
         error("implement resetting ranef")
-        #ranefc = get_ranef_computer(ranef, keys(θM), n_site, one(eltype(ϕq)))
+        #ranefc = get_ranef_computer(ranef, keys(θM), n_indiv, one(eltype(ϕq)))
         # ϕq_ranef = setup_ϕq_ranef(ranefc)
         # ϕq = CA.ComponentVector((;ϕq..., ranef = ϕq_ranef))
     end
@@ -184,11 +184,11 @@ end
 #         pbm_covars::NTuple{N,Symbol} = prob.pbm_covars,
 #         train_dataloader::MLUtils.DataLoader = prob.train_dataloader,
 #         n_covar::Integer = prob.n_covar,
-#         n_site::Integer = prob.n_site,
+#         n_indiv::Integer = prob.n_indiv,
 #         n_batch::Integer = prob.n_batch,
 # ) where N
 #     HybridProblem(θM, ϕq, g, ϕg, f_batch, f_allsites, priors, py, transM, transP, 
-#         train_dataloader, n_covar, n_site, n_batch, cor_ends, pbm_covars)
+#         train_dataloader, n_covar, n_indiv, n_batch, cor_ends, pbm_covars)
 # end
 
 function check_hybridproblem_par_templates(prob::HybridProblem; scenario = ())
@@ -239,7 +239,7 @@ function get_hybridproblem_pbmpar_covars(prob::HybridProblem; scenario = ())
     prob.pbm_covars
 end
 function get_hybridproblem_n_indiv_train_and_batch(prob::HybridProblem; scenario = ())
-    prob.n_site, prob.n_batch
+    prob.n_indiv, prob.n_batch
 end
 
 function get_hybridproblem_priors(prob::HybridProblem; scenario = ())

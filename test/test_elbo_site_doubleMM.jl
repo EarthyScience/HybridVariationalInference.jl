@@ -214,10 +214,10 @@ end
     exp.(res.ϕc.ϕqP.μζP) # very slightly off
     hp, hi_agg = HVI.predict_point(prob, res.ϕc; scenario, elbo_helpers = res.h0)
     res.h0.exp_ladJacTP[]
-    res.h0.helpers_sites[1].exp_ladJacTM[]
-    sum(hi -> hi.exp_ladJacTM[], res.h0.helpers_sites)
+    res.h0.helpers_indiv[1].exp_ladJacTM[]
+    sum(hi -> hi.exp_ladJacTM[], res.h0.helpers_indiv)
     res.h0.exp_ladJacTP[] * n_indiv_train
-    sum(hi -> hi.exp_ladJacTM[], res.h0.helpers_sites)
+    sum(hi -> hi.exp_ladJacTM[], res.h0.helpers_indiv)
 
 
     @test hp.θsP[:,1] ≈ θP_true atol=0.05

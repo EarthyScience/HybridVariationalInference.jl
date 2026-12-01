@@ -191,13 +191,13 @@ function init_hybrid_ϕunc(
         ρsM = fill(ρ0, get_cor_count(cor_ends.M));
         transM,
         θM::CA.ComponentVector,
-        n_site::Integer,
+        n_indiv::Integer,
         relerr = 0.01,
 ) where {FT}
     logσ2_ζMs = if isempty(logσ2_ζMs) 
         # sigma is the relative error of the template of θM
         σ = compute_σ_unconstrained(transM, CA.getdata(θM), relerr)        
-        repeat(FT(2) * log.(convert.(FT,σ)), 1, n_site)
+        repeat(FT(2) * log.(convert.(FT,σ)), 1, n_indiv)
     else
         logσ2_ζMs
     end
@@ -243,7 +243,7 @@ function init_hybrid_ϕunc(
         ρsM = fill(ρ0, get_cor_count(cor_ends.M));
         transM,
         θM::CA.ComponentVector,
-        n_site::Integer,
+        n_indiv::Integer,
         relerr = FT(0.01),
 ) where {FT, SApp <: MeanScalingHVIApproximation}
     logσ2 = if isempty(logσ2_ζMs) 
@@ -289,7 +289,7 @@ function init_hybrid_ϕunc(
         ρsM = fill(ρ0, get_cor_count(cor_ends.M));
         transM,
         θM::CA.ComponentVector,
-        n_site::Integer,
+        n_indiv::Integer,
         relerr = FT(0.01),
 ) where {FT}
     local logσ, approx, logσ_ζI_offsets

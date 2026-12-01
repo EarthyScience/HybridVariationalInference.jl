@@ -259,7 +259,6 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     h0 = elbo_helpers
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
-    # TODO replace n_site by n_indiv
     n_indiv_train, n_indiv_batch_  = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     n_obs, n_indiv_batch = size(indiv_args1.y_o)
     #
@@ -303,16 +302,16 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     sample_args_test = (;sample_args..., is_testmode = true)
     #nljoint_args_fix_test = (;nljoint_args_fix..., f! = ) 
     # convert from DiffCache to normal vector
-    h0p = if h0.helpers_sites[1][1] isa PAT.DiffCache 
-        h0p = (; h0..., helpers_sites = map(
-            hi -> map_leaves_nt(x -> PAT.get_tmp(x, par_templates.θM), hi), h0.helpers_sites))
+    h0p = if h0.helpers_indiv[1][1] isa PAT.DiffCache 
+        h0p = (; h0..., helpers_indiv = map(
+            hi -> map_leaves_nt(x -> PAT.get_tmp(x, par_templates.θM), hi), h0.helpers_indiv))
     else
         h0
     end
     n_batch = size(indiv_args1.xM,2)
     #
     ϕ = map(CA.getdata, ϕc)
-    h1 = h0p.helpers_sites[1]
+    h1 = h0p.helpers_indiv[1]
     # do not know the number of training sites sum of sites in batch, need to
     #   reduce by vcat
     hi_agg_batch = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
@@ -326,7 +325,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
         neg_elbo_sites!(h0p, NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
         for key in keys_predict_indiv
             for ii in 1:n_batch
-                hi_agg_batch[key][:,ii] .= h0p.helpers_sites[ii][key]
+                hi_agg_batch[key][:,ii] .= h0p.helpers_indiv[ii][key]
             end
         end
         hi_agg_batch
@@ -407,15 +406,15 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
         transP, transM, n_indiv_train)
     sample_args_test = (;sample_args..., is_testmode = true)
     # convert from DiffCache to normal vector
-    h0p = if h0.helpers_sites[1][1] isa PAT.DiffCache 
-        h0p = (; h0..., helpers_sites = map(
-            hi -> map_leaves_nt(x -> PAT.get_tmp(x, par_templates.θM), hi), h0.helpers_sites))
+    h0p = if h0.helpers_indiv[1][1] isa PAT.DiffCache 
+        h0p = (; h0..., helpers_indiv = map(
+            hi -> map_leaves_nt(x -> PAT.get_tmp(x, par_templates.θM), hi), h0.helpers_indiv))
     else
         h0
     end
     #
     ϕ = map(CA.getdata, ϕc)
-    h1 = h0p.helpers_sites[1]
+    h1 = h0p.helpers_indiv[1]
     # do not know the number of training sites sum of sites in batch, need to
     #   reduce by vcat
     local n_col_agg, hi_agg_batch, red, hi_agg, hp_agg
@@ -432,14 +431,14 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
         if is_ret_sample
             for key in keys_predict_indiv
                 for ii in 1:n_indiv_batch
-                    hi_agg_batch[key][:,:,ii] .= h0p.helpers_sites[ii][key]
+                    hi_agg_batch[key][:,:,ii] .= h0p.helpers_indiv[ii][key]
                 end
             end
         else
             for key in keys_predict_indiv
                 for i_batch in 1:n_indiv_batch
                     compute_stat!(view(hi_agg_batch[key],:,:,i_batch), 
-                        h0p.helpers_sites[i_batch][key]; keys_stat)
+                        h0p.helpers_indiv[i_batch][key]; keys_stat)
                 end
             end
         end

@@ -171,16 +171,6 @@ Return a NamedTuple of
 """
 function get_hybridproblem_transforms end
 
-# """
-#     get_hybridproblem_par_templates(::AbstractHybridProblem; scenario)
-# Provide a NamedTuple of number of 
-# - n_covar: covariates xM
-# - n_site: all sites in the data
-# - n_batch: sites in one minibatch during fitting
-# - n_θM, n_θP: entries in parameter vectors
-# """
-# function get_hybridproblem_sizes end
-
 """
     get_hybridproblem_n_covar(::AbstractHybridProblem; scenario)
 

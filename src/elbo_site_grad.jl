@@ -117,15 +117,15 @@ function grad_neg_elbo_sites(
         approx, ϕqIc, gradh.dϕmvecs, gradh.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_inds)), nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val)    
     ϕm_it = eachslice(h[ϕms_buffer_key]; dims = ndims(h[ϕms_buffer_key]))
-        # _a1 = Test.@inferred first(zip(h.helpers_sites, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_site))
+        # _a1 = Test.@inferred first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
         # Test.@inferred cl(_a1)
     init = (;
         dϕqI = zero(TF) .* SA.SVector{axis_length(CA.getaxes(ϕqIc)[1])}(ϕqIc),
         dθsP = zero(TF) .* SA.SVector{axis_length(ax_θP)*NMC}(h.θsP), )
-    # a1_ = first(zip(h.helpers_sites, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_site))
+    # a1_ = first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
     # Test.@inferred cl(a1_)
     res = Folds.mapreduce(cl, make_tuple_reducer(+), 
-        zip(h.helpers_sites, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv_batch),
+        zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv_batch),
         executor; init)
     # copy SharedArray into preallocated plain array for ∂elbo_∂θP
     ∂elbo_∂ϕqm = gradh.∂elbo_∂ϕqm 
@@ -420,16 +420,16 @@ end
 #   given coderiv dy, parameters and helpers
 # dϕm -> dϕg, dζsP
 function get_pullback_g_apply_ϕms_mcs2D_buffer(::AbstractArray{TG}, ::AbstractArray{TF}; 
-    n_θP, n_cov, n_covP, n_MC, n_site, n_M,
+    n_θP, n_cov, n_covP, n_MC, n_indiv, n_M,
     ) where {TG, TF}
-    xMP_ = Matrix{TG}(undef, (n_cov + n_covP), n_MC * n_site)
+    xMP_ = Matrix{TG}(undef, (n_cov + n_covP), n_MC * n_indiv)
     dxMP_ = similar(xMP_)
-    ϕms_ = Matrix{TF}(undef, n_M, n_site)
-    ϕms_mcs_ = Array{TF,3}(undef, n_M, n_MC, n_site)
+    ϕms_ = Matrix{TF}(undef, n_M, n_indiv)
+    ϕms_mcs_ = Array{TF,3}(undef, n_M, n_MC, n_indiv)
     dϕms_ = similar(ϕms_)
     dϕms_mcs_ = similar(ϕms_mcs_)
     #dζsP_ = Matrix{TF}(undef, n_θP, n_MC)
-    ϕms_mcs2D_buffer_ = Matrix{TF}(undef, n_M, n_MC * n_site)
+    ϕms_mcs2D_buffer_ = Matrix{TF}(undef, n_M, n_MC * n_indiv)
     dϕms_mcs2D_buffer_ = similar(ϕms_mcs2D_buffer_)
     #
     function pullback_g_apply_ϕms_mcs2D_buffer!(dϕg, dζsP, ϕms, dϕm, ϕg, xM, ζsP,
@@ -440,7 +440,7 @@ function get_pullback_g_apply_ϕms_mcs2D_buffer(::AbstractArray{TG}, ::AbstractA
         n_cov_f, n_site_f = size(xM)
         n_covP_f = isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
         n_MC_f = size(ζsP,1)
-        @assert (n_cov, n_covP, n_MC, n_site) == (n_cov_f, n_covP_f, n_MC_f, n_site_f)
+        @assert (n_cov, n_covP, n_MC, n_indiv) == (n_cov_f, n_covP_f, n_MC_f, n_site_f)
         @assert size(dϕms_buffer) == size(dϕm)
         @assert size(ϕms_mcs2D_buffer_) == size(ϕms_mcs2D_buffer)
     
@@ -514,7 +514,7 @@ function prepare_gradelbo_helpers(
         NMC = NMC_ELBO
     end
     local hi1, ax_θP, ax_θM, n_covP, n_ϕmvec, n_θP, n_MC, n_M
-    hi1 = h.helpers_sites[1]
+    hi1 = h.helpers_indiv[1]
     ax_θP = get_axis_θP(nljoint_args_fix.f!)
     ax_θM = get_axis_θM(nljoint_args_fix.f!)
     use_ϕm_vector = (ND == 1)

@@ -80,7 +80,7 @@ Arguments
 - `θc_tr`: parameters with one row per site and symbolic column index 
 - `xPc`: model drivers with one column per site, and symbolic row index
 
-Returns a matrix `(n_obs x n_site)` of predictions.
+Returns a matrix `(n_obs x n_indiv)` of predictions.
 
 ```julia
 function f_doubleMM_sites(θc_tr::ComponentMatrix, xPc::ComponentMatrix)
@@ -99,7 +99,7 @@ function f_doubleMM_sites(θc_tr::ComponentMatrix, xPc::ComponentMatrix)
         #repeat(p1', n_obs)  # matrix: same for each concentration row in S1
     end
     #
-    # each variable is a matrix (n_obs x n_site)
+    # each variable is a matrix (n_obs x n_indiv)
     #r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
     (r0 .* rep_fac)' .+ (r1 .* rep_fac)' .* S1 ./ ((K1 .* rep_fac)' .+ S1) .* S2 ./ ((K2 .* rep_fac)' .+ S2)
 end
@@ -143,7 +143,7 @@ function f_doubleMM_sites(θc_tr::CA.ComponentMatrix, xPc::CA.ComponentMatrix)
     K1 = is_valid .* CA.getdata(θc_tr[:, Val(:K1)])'
     K2 = is_valid .* CA.getdata(θc_tr[:, Val(:K2)])'
 
-    # each variable is a matrix (n_obs x n_site)
+    # each variable is a matrix (n_obs x n_indiv)
     #r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
     lim1 = S1 ./ (K1 .+ S1)
     lim2 = S2 ./ (K2 .+ S2)
@@ -161,7 +161,7 @@ end
 #     r1 = is_valid .* CA.getdata(θc_tr[Val(:r1),:])
 #     K1 = is_valid .* CA.getdata(θc_tr[Val(:K1),:])
 #     K2 = is_valid .* CA.getdata(θc_tr[Val(:K2),:])
-#     # each variable is a matrix (n_obs x n_site)
+#     # each variable is a matrix (n_obs x n_indiv)
 #     #r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
 #     lim1 = S1 ./ (K1 .+ S1)
 #     lim2 = S2 ./ (K2 .+ S2)
@@ -173,7 +173,7 @@ function f_doubleMM_pop!(pred, θs, xPc::CA.ComponentVector{T}) where T
     S2 = view(xPc, Val(:S2), :)
     # is_valid = isfinite.(S1) .&& isfinite.(S2)
     @row_valviews r0, r1, K1, K2 = θs
-    # each variable is a matrix (n_obs x n_site)
+    # each variable is a matrix (n_obs x n_indiv)
     pred .= r0' .+ r1' .* S1 ./ (K1' .+ S1) .* S2 ./ (K2' .+ S2)
     pred
 end
@@ -274,7 +274,7 @@ function HVI.get_hybridproblem_MLapplicator(
     priors = Tuple(priors_dict[k] for k in keys(θM))
     (; transM) = get_hybridproblem_transforms(prob; scenario)
     lowers, uppers = HVI.get_quantile_transformed(priors, transM)
-    #n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+    #n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     approx = get_hybridproblem_HVIApproximation(prob; scenario)
     range_scaled = if approx isa AbstractMeanScalingHVIApproximation
     #range_scaled = if any((:scalingall, :clustered_sites, :clustered_sites2, :uniscaling) .∈ Ref(scen))
@@ -320,11 +320,11 @@ end
 # function HVI.get_hybridproblem_sizes(::DoubleMMCase; scenario::Val{scen}) where scen
 #     n_covar_pc = 2
 #     n_covar = n_covar_pc + 3 # linear dependent
-#     #n_site = 10^n_covar_pc
+#     #n_indiv = 10^n_covar_pc
 #     n_batch = 10
 #     n_θM = length(θM)
 #     n_θP = length(θP)
-#     #(; n_covar, n_site, n_batch, n_θM, n_θP)
+#     #(; n_covar, n_indiv, n_batch, n_θM, n_θP)
 #     (; n_covar, n_batch, n_θM, n_θP)
 # end
 
@@ -346,7 +346,7 @@ function HVI.get_hybridproblem_PBModelSpec(prob::DoubleMMCase; scenario::Val{sce
         PBMPopulationAppSpec(f_doubleMM!; pt.θP, pt.θM, θFix, xPvec)     
     else
         error("implement get_hybridproblem_PBModelSpec for DoubleMMCase for other applicators")
-        n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+        n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
         PBMPopulationApplicatorTr(f_doubleMM_sites, n_batch; pt.θP, pt.θM, θFix, xPvec)
     end
 end
@@ -398,19 +398,19 @@ HVI.get_hybridproblem_n_covar(prob::DoubleMMCase; scenario::Val) = 5
 function HVI.get_hybridproblem_n_indiv_train_and_batch(prob::DoubleMMCase;
         scenario::Val{scen}) where {scen}
     n_batch = 20
-    n_site = 800
+    n_indiv = 800
     if (:few_sites ∈ scen)
-        n_site = 100
+        n_indiv = 100
     elseif (:sites20 ∈ scen)
-        n_site = 20
+        n_indiv = 20
     end
-    (n_site, n_batch)
+    (n_indiv, n_batch)
 end
 
 function HVI.get_hybridproblem_train_dataloader(prob::DoubleMMCase; scenario::Val{scen},
         rng::AbstractRNG = StableRNG(111), kwargs...
 ) where {scen}
-    n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+    n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     # In order to avoid circular dependencies, need to implement specific version of
     #    HVI.get_hybridproblem_n_covar, which be default relies on the train_dataloader
     dl = construct_dataloader_from_synthetic(rng, prob; scenario, n_batch, kwargs...) 
@@ -448,25 +448,25 @@ end
 function HVI.gen_hybridproblem_synthetic(rng::AbstractRNG, prob::DoubleMMCase;
         scenario::Val{scen}) where {scen}
     n_covar_pc = 2
-    n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+    n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     pt = get_hybridproblem_par_templates(prob; scenario)
     n_covar = get_hybridproblem_n_covar(prob; scenario)
     (; transP, transM) = get_hybridproblem_transforms(prob; scenario)
     n_θM = length(pt.θM)
     FloatType = get_hybridproblem_float_type(prob; scenario)
-    (; xM, ζMs_true) = gen_cov_pred(rng, FloatType, n_covar_pc, n_covar, n_site, 
+    (; xM, ζMs_true) = gen_cov_pred(rng, FloatType, n_covar_pc, n_covar, n_indiv, 
         inverse(transM)(pt.θM);
         scenario, rhodec = 8, is_using_dropout = false)
-    int_θMs_sites = ComponentArrayInterpreter(pt.θM, (n_site,))
-    transM_sites = StackedArray(transM, n_site)
+    int_θMs_sites = ComponentArrayInterpreter(pt.θM, (n_indiv,))
+    transM_sites = StackedArray(transM, n_indiv)
     θMs_true = int_θMs_sites(transM_sites(ζMs_true))
     pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario) 
     n_MC_val = Val(1) # here only one prediction
     diffchunk = nothing # not used in Forward run
     f = get_PBModelApplicator(pbm_spec, θMs_true, n_MC_val, diffchunk)      
     #xP = fill((; S1 = xP_S1, S2 = xP_S2), n_siteall)
-    int_xP_sites = ComponentArrayInterpreter(int_xP1, (n_site,))
-    xP = int_xP_sites(vcat(repeat(xP_S1, 1, n_site), repeat(xP_S2, 1, n_site)))
+    int_xP_sites = ComponentArrayInterpreter(int_xP1, (n_indiv,))
+    xP = int_xP_sites(vcat(repeat(xP_S1, 1, n_indiv), repeat(xP_S2, 1, n_indiv)))
     #xP[:S1,:]
     #θP = get_θP(prob) # for DoubleMMCase par_templates gives correct θP
     θP = pt.θP 
