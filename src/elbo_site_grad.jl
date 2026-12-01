@@ -67,7 +67,7 @@ function grad_neg_elbo_sites(
     h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms, xMP, dxMP
     (;ϕg, ϕqP, ϕqI) = map(CA.getdata, ϕ)
     TF = eltype(ϕqP)
-    (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM) = sample_args
+    (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
     pbm_covar_indices = !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) ? nothing : pbm_covar_indices    
     @assert keys(indiv_args)[1] == :xM
     xM = indiv_args.xM; r2end = 2:length(indiv_args)
@@ -93,7 +93,7 @@ function grad_neg_elbo_sites(
         ϕqIc, selectdim(h[ϕms_buffer_key], ndims(h[ϕms_buffer_key]), 1), h.ζsP, ϕg, ϕqPc, approx; 
         pbm_covar_indices, n_workers,
         h, rnormMi = rnormPM.M[1], nljoint_args_indi,
-        n_indiv_batch, n_cov, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
+        n_indiv_train, n_indiv_batch, n_cov, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
         n_MC_val)
     hw_channel = gradh.hw_channel
     #
@@ -115,7 +115,7 @@ function grad_neg_elbo_sites(
     end
     cl = ForwardDiffGradNelboiZCl(
         approx, ϕqIc, gradh.dϕmvecs, gradh.hw_channel, cor_ends.M, transM,
-        Val(keys(nljoint_args_inds)), nljoint_args_fix, loss_mode, n_MC_val)    
+        Val(keys(nljoint_args_inds)), nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val)    
     ϕm_it = eachslice(h[ϕms_buffer_key]; dims = ndims(h[ϕms_buffer_key]))
         # _a1 = Test.@inferred first(zip(h.helpers_sites, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_site))
         # Test.@inferred cl(_a1)
@@ -229,6 +229,7 @@ struct ForwardDiffGradNelboiZCl{KEYS, NMC, TA, Tϕq, TD, THWC, TC, TM, TAF, LM}
     # need to store KEYS in type parameter otherwise allocation in NamedTuple(keys)
     keys_nljoint_args_indi::Val{KEYS}
     nljoint_args_fix::TAF
+    n_indiv_train::Int
     loss_mode::LM
     n_MC_val::Val{NMC}
 end
@@ -255,7 +256,7 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
         hwi, hwi_dc = hwi_tup
         #grad_conf = hwi.grad_conf
         nelboi_vv = make_nelboiz_lazy_cls_vv(hi, cl.approx, rnormM, nljoint_args_indi, 
-            cl.cor_endsM, cl.transM, cl.nljoint_args_fix, n_indiv, cl.loss_mode, ax_ϕqI)
+            cl.cor_endsM, cl.transM, cl.nljoint_args_fix, cl.n_indiv_train, n_indiv, cl.loss_mode, ax_ϕqI)
         # grads are vector-shaped, but copyto! dϕmvecs and SAVector use those anyhow           
         grad_θsP, grad_ϕm, grad_ϕqI = if isnothing(omit_gradient)
             # θsP_ϕm_ϕqI is preallocated per worker (hwi.θsP_ϕm_ϕqI).
@@ -285,7 +286,7 @@ end
 
 function make_nelboiz_lazy_cls_vv(hi, approx::AbstractHVIApproximation, 
     rnormM, nljoint_args_indi, 
-    cor_endsM, transM, nljoint_args_fix, n_indiv_batch,
+    cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch,
     loss_mode::AbstractElboLossMode,
     ax_ϕqI::CA.Axis
     ) 
@@ -299,7 +300,7 @@ function make_nelboiz_lazy_cls_vv(hi, approx::AbstractHVIApproximation,
         compute_nelboi_z!(
             hi, loss_mode, approx, rnormM, nljoint_args_indi,
             ϕm_dual, ϕqIc_dual, θsP_dual, 
-            cor_endsM, transM, nljoint_args_fix, n_indiv_batch,
+            cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch,
         )[1]
     end
 end
@@ -499,7 +500,7 @@ function prepare_gradelbo_helpers(
     approx::AbstractHVIApproximation; 
     pbm_covar_indices, n_workers,
     h, rnormMi, nljoint_args_indi,
-    n_indiv_batch, n_cov, cor_ends,
+    n_indiv_train, n_indiv_batch, n_cov, cor_ends,
     transP::Stacked, transM::Stacked,
     nljoint_args_fix,
     loss_mode::AbstractElboLossMode,
@@ -541,7 +542,7 @@ function prepare_gradelbo_helpers(
     #
     local nelboiz_vv, θsP_ϕm_ϕqI_vv1, diffchunks_elbo_vv
     nelboiz_vv = make_nelboiz_lazy_cls_vv(hi1, approx, rnormMi, nljoint_args_indi, 
-        cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, loss_mode, CA.getaxes(ϕqIc)[1], )
+        cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, loss_mode, CA.getaxes(ϕqIc)[1], )
     θsP_ϕm_ϕqI_vv1 = θsP_ϕm_ϕqI_vv(θsP,ϕm,ϕqIc)
     # n_M >= n_θM but not static
     diffchunks_elbo_vv = ForwardDiff.Chunk(min(chunk, 

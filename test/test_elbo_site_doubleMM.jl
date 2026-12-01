@@ -61,7 +61,6 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goe
     nljoint_args_fix =(;
          f! = pbm, 
          fLogLik = get_hybridproblem_neg_logden_obs(prob0; scenario),
-         n_indiv_train,
          )
     # for point estimate construct a PBM applicator with n_MC_va = Val(1)
     # TODO PBModelApplicator for different nMC
@@ -77,11 +76,11 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goe
     randn!(h0.θsP) # for testing should initialized to finite values
     randn!(h0_point.θsP) # for testing should initialized to finite values
     par_templates = get_hybridproblem_par_templates(prob0; scenario)
-    n_indiv_train = length(i_indiv_batch)
+    @assert n_indiv_batch == length(i_indiv_batch)
     n_θP = length(par_templates.θP)
     n_θM = length(par_templates.θM)
-    rnormPM = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC, n_indiv = n_indiv_train)
-    rnormPM_point = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=1, n_indiv = n_indiv_train)
+    rnormPM = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC, n_indiv = n_indiv_batch)
+    rnormPM_point = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=1, n_indiv = n_indiv_batch)
 
     local  rng1, ϕ, sample_args, primal
     ϕ = map(CA.getdata, ϕc)
@@ -98,7 +97,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goe
     (; transP, transM) = get_hybridproblem_transforms(prob0; scenario)
     sample_args = (;
         approx, g, is_testmode = true, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train)
     primal = CP.neg_elbo_sites!(h0, CP.NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
     function loop_neg_elbo_sites!(n, h0, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
         for _ in 1:n

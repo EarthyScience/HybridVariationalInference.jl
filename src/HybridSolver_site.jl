@@ -74,7 +74,6 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     nljoint_args_fix =(;
          f! = pbm, 
          fLogLik = get_hybridproblem_neg_logden_obs(prob; scenario),
-         n_indiv_train,
          )
     # test loss is evaluated with NMCT samples, requiring a pbm with NMCT columns
     pbm_test = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, Val(NMCT), diffchunk)
@@ -96,7 +95,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train)
     sample_args_test = (;sample_args..., is_testmode = true)
     # randnPM!(rng, rnormPM)
     #primal = neg_elbo_sites!(h0, loss_mode, ϕ, rnormPM, sample_args, indiv_args1, nljoint_args_fix)
@@ -286,7 +285,6 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     nljoint_args_fix =(;
          f! = pbm, 
          fLogLik = get_hybridproblem_neg_logden_obs(prob; scenario),
-         n_indiv_train,
          )
     n_M = get_numberof_MLinputs(approx, par_templates.θM)
     n_cov = get_hybridproblem_n_covar(prob; scenario)
@@ -301,7 +299,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train)
     sample_args_test = (;sample_args..., is_testmode = true)
     #nljoint_args_fix_test = (;nljoint_args_fix..., f! = ) 
     # convert from DiffCache to normal vector
@@ -363,7 +361,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     #dataloader = get_hybridproblem_train_dataloader(prob; scenario)
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
-    n_obs, n_site = size(indiv_args1.y_o)
+    n_obs, n_indiv = size(indiv_args1.y_o)
     # for sampling do not care about scaling the elbo by n_indiv_train/n_batch
     # n_indiv_train, n_indiv_batch  = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     n_indiv_train = n_indiv_batch = size(indiv_args1.xM,2)
@@ -392,13 +390,12 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     nljoint_args_fix =(;
          f! = pbm, 
          fLogLik = get_hybridproblem_neg_logden_obs(prob; scenario),
-         n_indiv_train,
          )
     n_M = get_numberof_MLinputs(approx, par_templates.θM)
     n_cov = get_hybridproblem_n_covar(prob; scenario)
     pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
     n_covP = length(pbm_covars)
-    rnormPM = prepare_rnorm(ϕqPc; n_θP, n_θM, n_MC=n_sample_pred, n_indiv=n_site)
+    rnormPM = prepare_rnorm(ϕqPc; n_θP, n_θM, n_MC=n_sample_pred, n_indiv=n_indiv)
     #
     py = get_hybridproblem_neg_logden_obs(prob; scenario)
     # priors = get_hybridproblem_priors(prob; scenario)
@@ -407,7 +404,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train)
     sample_args_test = (;sample_args..., is_testmode = true)
     # convert from DiffCache to normal vector
     h0p = if h0.helpers_sites[1][1] isa PAT.DiffCache 

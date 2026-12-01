@@ -138,7 +138,6 @@ isUsingSimpleChains = false
          fLogLik = HVI.fLogLik_dummy,
          #ax_θP = CA.getaxes(θP_tmplt)[1],
          #axθM = CA.getaxes(θM_tmplt)[1], 
-         n_indiv_train = n_indiv_batch,
          )
     nljoint_args_fix1 =(; nljoint_args_fix..., f! = get_PBModelApplicator(nljoint_args_fix.f!; n_MC_val = Val(1)))
     #
@@ -439,17 +438,17 @@ end
     ϕms1 = h0.ϕms[:,1]
     θsP1 = h0.θsP
     CP.compute_nelboi_z!(hi1, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, 
-        cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)     
+        cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)     
     #@code_warntype CP.compute_nelboi_z!(hi1, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1)
     # need two wrap in tmpf to avoid allocations due to boxing
-    function tmpf(hi, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, cor_endsM, transM, nljoint_args_fix, n_site)
+    function tmpf(hi, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)
         @test (@allocated CP.compute_nelboi_z!(hi, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1, 
-            ϕqIc, θsP1, cor_endsM, transM, nljoint_args_fix, n_site)) == 0
+            ϕqIc, θsP1, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)) == 0
     end
-    tmpf(hi1, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)
+    tmpf(hi1, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)
     CP.compute_nelboi_z!(hi1, CP.NegLogDensity(), approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, 
-        cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)     
-    tmpf(hi1, CP.NegLogDensity(), approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)
+        cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)     
+    tmpf(hi1, CP.NegLogDensity(), approx, rnormM1, nljoint_args_ind1, ϕms1, ϕqIc, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)
     #
     # test with views as input to compute_nelboi_z! and differnt ϕm per MC
     h21 = h2.helpers_sites[1]
@@ -457,30 +456,30 @@ end
     ϕm = randn!(similar(h2.ϕms_mcs[:,:,1]))
     inputs = CA.ComponentVector(ϕqIc=ϕqIc, ϕm = ϕm, θsP= θsP1)
     CP.compute_nelboi_z!(h21, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, inputs.ϕm, inputs.ϕqIc, 
-        inputs.θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)
+        inputs.θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)
     # with 
     ϕms1_ = view(inputs, Val(:ϕm))
     ϕqIc_ = view(inputs, Val(:ϕqIc))
     θsP1_ = view(inputs, Val(:θsP))
-    function loop_compute_nelboi_z(n, h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_site)
+    function loop_compute_nelboi_z(n, h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)
         for _ in 1:n
-            @noinline CP.compute_nelboi_z!(h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_site)
+            @noinline CP.compute_nelboi_z!(h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)
         end
         nothing
     end
-    function alloc_compute_nelboi_z(h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_site)
+    function alloc_compute_nelboi_z(h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)
         # avoid global variables -> pass them through function
-        loop_compute_nelboi_z(1, h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_site) # thorough warmup
-        #@profview_allocs loop_compute_nelboi_z(10_000,h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_site)
-        @test (@allocated loop_compute_nelboi_z(100,h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_site)) == 0
+        loop_compute_nelboi_z(1, h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site) # thorough warmup
+        #@profview_allocs loop_compute_nelboi_z(10_000,h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)
+        @test (@allocated loop_compute_nelboi_z(100,h21, loss_mode, approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)) == 0
     end
-    alloc_compute_nelboi_z(h21, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)
-    alloc_compute_nelboi_z(h21, CP.NegLogDensity(), approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)
+    alloc_compute_nelboi_z(h21, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)
+    alloc_compute_nelboi_z(h21, CP.NegLogDensity(), approx, rnormM1, nljoint_args_ind1, ϕms1_, ϕqIc_, θsP1_, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)
     # 
     gradh2 = @inferred CP.prepare_gradelbo_helpers(inputs.ϕqIc, inputs.ϕm, inputs.θsP, ϕg, ϕqPc, approx; 
         pbm_covar_indices=pbm_covar_indices2, n_workers=1,
         h=h2, rnormMi = rnormPM.M[1], nljoint_args_indi=nljoint_args_ind1,
-        n_indiv_batch, n_cov, cor_ends, transP, transM, nljoint_args_fix, loss_mode, n_MC_val);
+        n_indiv_train = n_indiv_batch, n_indiv_batch, n_cov, cor_ends, transP, transM, nljoint_args_fix, loss_mode, n_MC_val);
     hw_channel = gradh2.hw_channel;
     # alternative: invoke forwarddiff_grad_nelboi_z! with ϕqIc_ and θsP_ as views,
     # passing dϕmvecs as the plain array. The views are created once *outside* the
@@ -498,7 +497,7 @@ end
     dθsP = gradh2.dθsP
     cl = HVI.ForwardDiffGradNelboiZCl(
         approx, ϕqIc, gradh2.dϕmvecs, gradh2.hw_channel, cor_ends.M, transM,
-        Val(keys(nljoint_args_ind1)), nljoint_args_fix, loss_mode, n_MC_val)    
+        Val(keys(nljoint_args_ind1)), nljoint_args_fix, n_indiv_batch, loss_mode, n_MC_val)    
    function alloc_forwarddiff_grad_nelboi_z(hi, rnormM, nljoint_args_indi, ϕm_, i, cl)
         loop_forwarddiff_grad_nelboi_z(1, hi, rnormM, nljoint_args_indi, ϕm_, i, cl, true)
         @test (@allocated loop_forwarddiff_grad_nelboi_z(100, hi, rnormM, nljoint_args_indi, ϕm_, i, cl, true)) == 0
@@ -521,14 +520,14 @@ end
     ϕqIcM = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ϕqIc.ρsM)
     ϕmsM = randn!(similar(h0M.ϕms_mcs[1:n_θM,:,1])) # g here, gives more components Scaling
     @test isfinite(CP.compute_nelboi_z!(hiM1, CP.NegElbo(), approx2, rnormM1, nljoint_args_ind1, 
-        ϕmsM, ϕqIcM, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch))
+        ϕmsM, ϕqIcM, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch))
     function alloc_compute_nelboi_zM!(hiM1, approx2, rnormM1, nljoint_args_ind1, 
-        ϕmsM, ϕqIcM, θsP1, cor_endsM, transM, nljoint_args_fix, n_site)
+        ϕmsM, ϕqIcM, θsP1, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)
         @test (@allocated CP.compute_nelboi_z!(hiM1, CP.NegElbo(), approx2, rnormM1, nljoint_args_ind1, 
-        ϕmsM, ϕqIcM, θsP1, cor_endsM, transM, nljoint_args_fix, n_site)) == 0 
+        ϕmsM, ϕqIcM, θsP1, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site)) == 0 
     end
     alloc_compute_nelboi_zM!(hiM1, approx2, rnormM1, nljoint_args_ind1, 
-        ϕmsM, ϕqIcM, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch)
+        ϕmsM, ϕqIcM, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch)
 end
 
 @testset "pullback_g_apply!" begin
@@ -713,7 +712,7 @@ function grad_neg_elbo_sites_enzyme() # differentiate entire neg_elbo_sites by e
     dϕ = map(zero, ϕ)
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices = nothing, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train = n_indiv_batch)
     #
     rng1 = StableRNG(1234)
     CP.randnPM!(rng1, rnormPM)
@@ -761,7 +760,7 @@ function grad_neg_elbo_sites_enzyme() # differentiate entire neg_elbo_sites by e
     dϕ2 = map(zero, ϕ2)
     sample_args2 = (;
         approx, g=g2, is_testmode = false, pbm_covar_indices = pbm_covar_indices2, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train = n_indiv_batch)
     #
     rng1 = StableRNG(1234)
     CP.randnPM!(rng1, rnormPM)
@@ -811,7 +810,7 @@ function grad_neg_elbo_sites_enzyme_scaled()
     sample_args2S = (; 
         approx=approxS, g=g2, is_testmode, pbm_covar_indices = pbm_covar_indices2, 
         intϕqP, intϕqI=intϕqIS, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train = n_indiv_batch)
     h2Sp = CP.prepare_elbo_helpers(sample_args2S.approx, ϕg2, ϕqP; 
         n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP2, n_M, cor_ends, n_obs, 
         use_diff_cache = Val(false))
@@ -938,7 +937,7 @@ end
     ϕ = (;ϕg=ϕgv, ϕqP, ϕqI)
     sample_args = (;
         approx, g, is_testmode, pbm_covar_indices = nothing, intϕqP, intϕqI, cor_ends, 
-        transP, transM)
+        transP, transM, n_indiv_train = n_indiv_batch)
     primal = CP.neg_elbo_sites!(h0, CP.NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
     grad0, gradh0 = CP.grad_neg_elbo_sites(
         h0, (;), CP.NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; n_MC_val);
