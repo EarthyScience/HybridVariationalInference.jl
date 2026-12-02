@@ -25,7 +25,6 @@ using Bijectors
 import PreallocationTools as PAT
 import JLD2
 import Transducers
-import Profile
 import PDMats
 
 rng = StableRNG(1234)
@@ -38,55 +37,63 @@ n_θP = 3
 n_θM = 3 
 n_M = n_θM + 1 # additional uncertainty scaling factor for ScalineApprox
 
+
 import Lux
 import Zygote
 import Enzyme
 import ForwardDiff
 
-# import SimpleChains
-isUsingSimpleChains = false
-#isUsingSimpleChains = true  # currently does not work with enyzem nor zygote
-#   and provides no general way to compute the pullback wrt. both covariates xM and ϕg
-
-    if isUsingSimpleChains    
-        # n_input = n_cov + n_covP0
-        # chain0 = SimpleChains.SimpleChain(
-        #         SimpleChains.static(n_input), # input dimension (optional)
-        #         # dense layer with bias that maps to 8 outputs and applies `tanh` activation
-        #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
-        #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
-        #         # dense layer without bias that maps to n outputs and `logistic` activation
-        #         SimpleChains.TurboDense{false}(logistic, n_M)
-        #     )
-        # n_input = n_cov + n_covP2
-        # chain2 = SimpleChains.SimpleChain(
-        #         SimpleChains.static(n_input), # input dimension (optional)
-        #         # dense layer with bias that maps to 8 outputs and applies `tanh` activation
-        #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
-        #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
-        #         # dense layer without bias that maps to n outputs and `logistic` activation
-        #         SimpleChains.TurboDense{false}(logistic, n_M)
-        #     )
-    else
-        n_input = n_cov + n_covP0
-        chain0 = Lux.Chain(
-            # dense layer with bias that maps to 8 outputs and applies `tanh` activation
-            Lux.Dense(n_input => n_input * 4, tanh),
-            Lux.Dense(n_input * 4 => n_input * 4, tanh),
-            # dense layer without bias that maps to n outputs and `logistic` activation
-            Lux.Dense(n_input * 4 => n_M, logistic, use_bias = false)
-        )
-        n_input = n_cov + n_covP2
-        chain2 = Lux.Chain(
-            # dense layer with bias that maps to 8 outputs and applies `tanh` activation
-            Lux.Dense(n_input => n_input * 4, tanh),
-            Lux.Dense(n_input * 4 => n_input * 4, tanh),
-            # dense layer without bias that maps to n outputs and `logistic` activation
-            Lux.Dense(n_input * 4 => n_M, logistic, use_bias = false)
-        )
+    # import SimpleChains
+    isUsingSimpleChains = false
+    #isUsingSimpleChains = true  # currently does not work with enyzem nor zygote
+    #   and provides no general way to compute the pullback wrt. both covariates xM and ϕg
+    function get_chains(n_M)
+        if isUsingSimpleChains    
+            # n_input = n_cov + n_covP0
+            # chain0 = SimpleChains.SimpleChain(
+            #         SimpleChains.static(n_input), # input dimension (optional)
+            #         # dense layer with bias that maps to 8 outputs and applies `tanh` activation
+            #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
+            #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
+            #         # dense layer without bias that maps to n outputs and `logistic` activation
+            #         SimpleChains.TurboDense{false}(logistic, n_M)
+            #     )
+            # n_input = n_cov + n_covP2
+            # chain2 = SimpleChains.SimpleChain(
+            #         SimpleChains.static(n_input), # input dimension (optional)
+            #         # dense layer with bias that maps to 8 outputs and applies `tanh` activation
+            #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
+            #         SimpleChains.TurboDense{true}(tanh, n_input * 4),
+            #         # dense layer without bias that maps to n outputs and `logistic` activation
+            #         SimpleChains.TurboDense{false}(logistic, n_M)
+            #     )
+        else
+            n_input = n_cov + n_covP0
+            chain0 = Lux.Chain(
+                # dense layer with bias that maps to 8 outputs and applies `tanh` activation
+                Lux.Dense(n_input => n_input * 4, tanh),
+                Lux.Dense(n_input * 4 => n_input * 4, tanh),
+                # dense layer without bias that maps to n outputs and `logistic` activation
+                Lux.Dense(n_input * 4 => n_M, logistic, use_bias = false)
+            )
+            n_input = n_cov + n_covP2
+            chain2 = Lux.Chain(
+                # dense layer with bias that maps to 8 outputs and applies `tanh` activation
+                Lux.Dense(n_input => n_input * 4, tanh),
+                Lux.Dense(n_input * 4 => n_input * 4, tanh),
+                # dense layer without bias that maps to n outputs and `logistic` activation
+                Lux.Dense(n_input * 4 => n_M, logistic, use_bias = false)
+            )
+            chain0, chain2
+        end
     end
+    chain0, chain2 = get_chains(n_M)
     g, ϕg = construct_ChainsApplicator(rng, chain0, Float32)
     ϕgv = collect(ϕg)
+    #
+    chain0M, chain2M = get_chains(n_θM)
+    gM, ϕgM = construct_ChainsApplicator(rng, chain0M, Float32)
+    ϕgvM = collect(ϕgM)
     #
     n_indiv_batch = 8
     n_MC = 3; n_MC_val = Val(3)
@@ -170,6 +177,8 @@ isUsingSimpleChains = false
     pbm_covar_indices2 = Int[2,3]   
     g2, ϕg2 = construct_ChainsApplicator(rng, chain2, Float32)
     ϕg2v = collect(ϕg2)
+    g2M, ϕg2M = construct_ChainsApplicator(rng, chain2M, Float32)
+    ϕg2vM = collect(ϕg2M)
     xMP=zeros(eltype(xM), (size(xM,1)+ n_covP2), size(xM,2) * n_MC)
     ϕms2z = CP.g_apply_oop(ϕg2v, xM, ζsP, pbm_covar_indices2, g2, xMP)
     ϕms2 = similar(ϕms2z, eltype(ϕqP))
@@ -197,7 +206,13 @@ isUsingSimpleChains = false
     randn!(h2_point.θsP) # for testing should initialized to finite values
     #
     approxM_spec = CP.MeanHVIApproxMatSpec()
-    approxM = get_HVIApproximation(approxM_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIc1)
+    ρsMt = zeros(CP.sumn(n_θM-1))
+    σt = [0.06, 0.08, 0.01]
+    coef_logσ_ζMs = zeros(length(σt),2)
+    coef_logσ_ζMs[:,1] .= log.(σt)
+    ϕqIct = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ρsMt)
+    intϕqIt = get_concrete(ComponentArrayInterpreter(ϕqIct))
+    approxM = get_HVIApproximation(approxM_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIct)
     h0M = CP.prepare_elbo_helpers(approxM_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP0, n_M, cor_ends, n_obs);
     h2M = CP.prepare_elbo_helpers(approxM_spec, ϕg2, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP2, n_M, cor_ends, n_obs);
     randn!(h0M.θsP) # for testing should initialized to finite values
@@ -701,7 +716,7 @@ end
 
 function grad_neg_elbo_sites_enzyme() # differentiate entire neg_elbo_sites by enzyme
     # do not use DiffCache here for helpers_indiv
-    h0p = CP.prepare_elbo_helpers(approx, ϕg, ϕqP; 
+    h0p = CP.prepare_elbo_helpers(approx_spec, ϕg, ϕqP; 
         n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP0, n_M, cor_ends, n_obs,
         use_diff_cache = Val(false))
     # and store results to compare to hand-crafted mixed AD
@@ -752,7 +767,7 @@ function grad_neg_elbo_sites_enzyme() # differentiate entire neg_elbo_sites by e
             "primal_enz", "dϕg0_enz", "dϕqP0_enz", "dϕqI0_enz");
     end
 
-    h2p = CP.prepare_elbo_helpers(approx, ϕg2, ϕqP; 
+    h2p = CP.prepare_elbo_helpers(approx_spec, ϕg2, ϕqP; 
         n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP2, n_M, cor_ends, n_obs,
         use_diff_cache = Val(false))
     dh2p = Enzyme.make_zero(h2p)
@@ -795,6 +810,117 @@ function grad_neg_elbo_sites_enzyme() # differentiate entire neg_elbo_sites by e
     () -> begin
         #fname = "intermediate/test_enzyme_dphi2.jld2"
         fname = "intermediate/test_enzymeT_dphi2.jld2"
+        mkpath("intermediate")
+        JLD2.jldsave(fname, false, IOStream; primal2_enz, dϕg2_enz, dϕqP2_enz, dϕqI2_enz)
+        primal2_enz, dϕg2_enz, dϕqP2_enz, dϕqI2_enz = JLD2.load(fname, 
+            "primal2_enz", "dϕg2_enz", "dϕqP2_enz", "dϕqI2_enz");
+    end
+end
+
+function grad_neg_elbo_sites_enzymeM() # differentiate entire neg_elbo_sites by enzyme
+    # do not use DiffCache here for helpers_indiv
+    h0p = CP.prepare_elbo_helpers(approxM_spec, ϕgM, ϕqP; 
+        n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP0, 
+        n_M = n_θM,     # with approxM_spec no additional output
+        cor_ends, n_obs,
+        use_diff_cache = Val(false))
+    # and store results to compare to hand-crafted mixed AD
+    dh0p = Enzyme.make_zero(h0p)
+    @test dh0p !== h0p # real copy rather than reference
+    #    
+    indiv_args = indiv_args1
+
+    ϕ = (;ϕg=ϕgvM, ϕqP, ϕqI = CA.getdata(ϕqIct))
+    dϕ = map(zero, ϕ)
+    sample_args = (;
+        approx = approxM, g=gM, is_testmode = false, pbm_covar_indices = nothing, intϕqP, intϕqI=intϕqIt, cor_ends, 
+        transP, transM, n_indiv_train = n_indiv_batch)
+    #
+    rng1 = StableRNG(1234)
+    CP.randnPM!(rng1, rnormPM)
+    randn!(rng1, ϕ.ϕg)
+    randn!(rng1, indiv_args.xM)
+    primal_enz = tmp = _ftmp2(h0p, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
+    Enzyme.make_zero!(dϕ)
+    Enzyme.make_zero!(dh0p)
+    Enzyme.autodiff(
+            Enzyme.set_runtime_activity(Enzyme.Reverse) ,
+            _ftmp2,
+            Enzyme.Active,
+            Enzyme.Duplicated(h0p, dh0p),
+            Enzyme.Duplicated(ϕ, dϕ),
+            Enzyme.DuplicatedNoNeed(rnormPM, Enzyme.make_zero(rnormPM)),
+            Enzyme.Const(sample_args),
+            Enzyme.Const(indiv_args),
+            Enzyme.Const(nljoint_args_fix),
+        )   
+    () -> begin
+        @test dϕg0_enz ≈ dϕ.ϕg
+        @test dϕqP0_enz ≈ dϕ.ϕqP
+        @test dϕqI0_enz ≈ dϕ.ϕqI
+        hcat(dϕg0_enz, dϕ.ϕg)
+    end
+    dϕg0_enz = copy(dϕ.ϕg)
+    dϕqP0_enz = copy(dϕ.ϕqP)
+    dϕqI0_enz = copy(dϕ.ϕqI)
+    () -> begin
+        #@usingany JLD2
+        #fname = "intermediate/test_enzyme_dphi0.jld2"
+        #fname = "intermediate/test_enzymeT_dphi0.jld2"
+        fname = "intermediate/test_enzymeM_dphi0.jld2"
+        mkpath("intermediate")
+        JLD2.jldsave(fname, false, IOStream; primal_enz, dϕg0_enz, dϕqP0_enz, dϕqI0_enz)
+        primal_enz, dϕg0_enz, dϕqP0_enz, dϕqI0_enz = JLD2.load(fname, 
+            "primal_enz", "dϕg0_enz", "dϕqP0_enz", "dϕqI0_enz");
+    end
+
+    h2p = CP.prepare_elbo_helpers(approxM_spec, ϕg2M, ϕqP; 
+        n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP2, 
+        n_M = n_θM,     # with approxM_spec no additional output
+        cor_ends, n_obs,
+        use_diff_cache = Val(false))
+    dh2p = Enzyme.make_zero(h2p)
+    indiv_args = indiv_args1
+    ϕ2 = (;ϕg=ϕg2v, ϕqP, ϕqI = CA.getdata(ϕqIct))
+    dϕ2 = map(zero, ϕ2)
+    sample_args2 = (;
+        approx=approxM, g=g2M, is_testmode = false, pbm_covar_indices = pbm_covar_indices2, 
+        intϕqP, intϕqI = intϕqIt, cor_ends, 
+        transP, transM, n_indiv_train = n_indiv_batch)
+    #
+    rng1 = StableRNG(1234)
+    CP.randnPM!(rng1, rnormPM)
+    randn!(rng1, ϕ2.ϕg)
+    randn!(rng1, indiv_args.xM)
+    primal2_enz = _ftmp2(h2p, ϕ2, rnormPM, sample_args2, indiv_args, nljoint_args_fix)
+    Enzyme.make_zero!(dϕ2)
+    Enzyme.make_zero!(dh2p)
+    Enzyme.autodiff(
+            Enzyme.set_runtime_activity(Enzyme.Reverse) ,
+            _ftmp2,
+            Enzyme.Active,
+            Enzyme.Duplicated(h2p, dh2p),
+            Enzyme.Duplicated(ϕ2, dϕ2),
+            Enzyme.DuplicatedNoNeed(rnormPM, Enzyme.make_zero(rnormPM)),
+            Enzyme.Const(sample_args2),
+            Enzyme.Const(indiv_args),
+            Enzyme.Const(nljoint_args_fix),
+        )   
+    () -> begin
+        @test primal2_enz ≈ primal2_enz
+        @test dϕg2_enz ≈ dϕ2.ϕg
+        @test dϕqP2_enz ≈ dϕ2.ϕqP  atol=0.001
+        @test dϕqI2_enz ≈ dϕ2.ϕqI
+        hcat(dϕg2_enz, dϕ2.ϕg)
+        hcat(dϕqP2_enz, dϕ2.ϕqP)
+    end
+    dϕg2_enz = copy(dϕ2.ϕg)
+    dϕqP2_enz = copy(dϕ2.ϕqP)
+    dϕqI2_enz = copy(dϕ2.ϕqI)
+    () -> begin
+        #fname = "intermediate/test_enzyme_dphi2.jld2"
+        #fname = "intermediate/test_enzymeT_dphi2.jld2"
+        fname = "intermediate/test_enzymeM_dphi2.jld2"
         mkpath("intermediate")
         JLD2.jldsave(fname, false, IOStream; primal2_enz, dϕg2_enz, dϕqP2_enz, dϕqI2_enz)
         primal2_enz, dϕg2_enz, dϕqP2_enz, dϕqI2_enz = JLD2.load(fname, 

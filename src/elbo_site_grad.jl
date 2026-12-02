@@ -75,8 +75,10 @@ function grad_neg_elbo_sites(
     use_ϕm_matrix = isnothing(pbm_covar_indices)
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
-    ϕms_buffer_key = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
-        :ϕms : :ϕms_mcs
+    # select by literal field name (not by a runtime Symbol) to keep it type-stable,
+    # in sync with neg_elbo_sites!
+    ϕms_buf = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
+        h.ϕms : h.ϕms_mcs
     # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
     # ϕms_buffer_key = :ϕms 
@@ -91,7 +93,7 @@ function grad_neg_elbo_sites(
     gradh = !isempty(grad_elbo_helpers) ? grad_elbo_helpers : 
     #Test.@inferred prepare_gradelbo_helpers(
     prepare_gradelbo_helpers(
-        ϕqIc, selectdim(h[ϕms_buffer_key], ndims(h[ϕms_buffer_key]), 1), h.ζsP, ϕg, ϕqPc, approx; 
+        ϕqIc, selectdim(ϕms_buf, ndims(ϕms_buf), 1), h.ζsP, ϕg, ϕqPc, approx; 
         pbm_covar_indices, n_workers,
         h, rnormMi = rnormPM.M[1], nljoint_args_indi,
         n_indiv_train, n_indiv_batch, n_cov, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
@@ -102,8 +104,8 @@ function grad_neg_elbo_sites(
         set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
-    g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode) 
-    @assert all(isfinite.(h[ϕms_buffer_key]))
+    g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode) 
+    @assert all(isfinite.(ϕms_buf))
     ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     #
     # parallel ForwardDiffGradient through forwarddiff_grad_nelboi_z!
@@ -119,7 +121,6 @@ function grad_neg_elbo_sites(
     cl = ForwardDiffGradNelboiZCl(
         approx, ϕqIc, gradh.dϕmvecs, gradh.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_inds)), nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val)    
-    ϕm_it = eachslice(h[ϕms_buffer_key]; dims = ndims(h[ϕms_buffer_key]))
         # _a1 = Test.@inferred first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
         # Test.@inferred cl(_a1)
     init = (;
@@ -127,9 +128,9 @@ function grad_neg_elbo_sites(
         dθsP = zero(TF) .* SA.SVector{axis_length(ax_θP)*NMC}(h.θsP), )
     # a1_ = first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
     # Test.@inferred cl(a1_)
-    res = Folds.mapreduce(cl, make_tuple_reducer(+), 
-        zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv_batch),
-        executor; init)
+    # function barrier: ϕms_buf is a Union{Matrix,Array3}, specialize on concrete type
+    res = _folds_mapreduce_nelboi_z(cl, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf, 
+        n_indiv_batch, executor, init)
     # copy SharedArray into preallocated plain array for ∂elbo_∂θP
     ∂elbo_∂ϕqm = gradh.∂elbo_∂ϕqm 
     copyto!(∂elbo_∂ϕqm, gradh.dϕmvecs) # copy from shared array
@@ -155,7 +156,7 @@ function grad_neg_elbo_sites(
     #
     # pullback gradients of ϕqm -> gradh.dϕg and gradh.dζsP
     gradh.pullback_g_apply!(
-        gradh.dϕg, gradh.∂elbo_∂ϕm_∂ζPresid, h[ϕms_buffer_key], ∂elbo_∂ϕqm, 
+        gradh.dϕg, gradh.∂elbo_∂ϕm_∂ζPresid, ϕms_buf, ∂elbo_∂ϕqm, 
         ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, is_testmode)
     #
     # pullback gradients of ∂elbo_∂θP to ∂elbo_∂θP_∂ζP
@@ -194,6 +195,14 @@ function grad_neg_elbo_sites(
         error("encountered noninfite gradient")
     end
     NamedTuple{keys(ϕ)}((gradh.dϕg, gradh.dϕqPc, gradh.dϕqIc, )), gradh
+end
+
+function _folds_mapreduce_nelboi_z(cl, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray, 
+    n_indiv_batch, executor, init)
+    ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
+    Folds.mapreduce(cl, make_tuple_reducer(+), 
+        zip(helpers_indiv, rnormMs, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv_batch),
+        executor; init)
 end
 
 function set_∂elbo_∂logσ_ζP!(∂elbo_∂logσ_ζP::AbstractVector{T}, ::Union{NegElbo,NegElboFixϕgμI}) where T

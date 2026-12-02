@@ -55,15 +55,17 @@ function neg_elbo_sites!(
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
     # (n_M x n_sit)  or (n_M x n_MC x n_sit)    
-    ϕms_buffer_key = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
-        :ϕms : :ϕms_mcs
+    # select by literal field name (not by a runtime Symbol) to keep it type-stable:
+    # h[key] infers as Any, causing dynamic dispatch that Enzyme cannot differentiate
+    ϕms_buf = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
+        h.ϕms : h.ϕms_mcs
     #ϕms_buffer_key = (isnothing(pbm_covar_indices)) ? :ϕms : :ϕms_mcs
     # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
     #   and remove pbm_covar_indices from g_apply
     # ϕms_buffer_key = :ϕms 
     #g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
-    g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
+    g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     # using ShareAdd
     # @usingany UnicodePlots
@@ -72,7 +74,6 @@ function neg_elbo_sites!(
     # scatterplot(vec(h.ζsP), h[ϕms_buffer_key][1,:,2])
     # scatterplot(vec(h.ζsP), h[ϕms_buffer_key][2,:,2])
     # so that one can provide its gradient to the pullback
-    ϕm_it = eachslice(h[ϕms_buffer_key]; dims = ndims(h[ϕms_buffer_key]))
     template = ϕqI # only important for gradient
     θsP = h.θsP
     keys_nljoint_args_indi_val = Val(keys(nljoint_args_inds))
@@ -89,7 +90,8 @@ function neg_elbo_sites!(
     #MAYBE: distributed mapreduce: 
     #   https://docs.julialang.org/en/v1/stdlib/Distributed/#Distributed.@distributed
     #   https://github.com/SupaeroDataScience/DE/blob/main/notebooks/Introduction%20to%20MapReduce.ipynb
-    elbo_z = mapreduce(compute_nelboi_z_cl!, +, h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it)
+    # function barrier: ϕms_buf is a Union{Matrix,Array3}, specialize on concrete type
+    elbo_z = _mapreduce_nelboi_z(compute_nelboi_z_cl!, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf)
     # E = sum(x -> x.E, res_site)
     # loglik = sum(x -> x.loglik, res_site)
     # costTrans = sum(x -> x.costTrans, res_site)
@@ -103,6 +105,11 @@ function neg_elbo_sites!(
     #     elbo_z - exp_ladJacTP - sum_logσ_ζP
     # end
     elbo =  elbo_z - exp_ladJacTP - sum_logσ_ζP
+end
+
+function _mapreduce_nelboi_z(f, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray)
+    ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
+    mapreduce(f, +, helpers_indiv, rnormMs, zip_eachlastdims(nljoint_args_inds), ϕm_it)
 end
 
 # to check the pullback of ζsP to μζP and ζsP_resid with Enzyme
