@@ -13,32 +13,30 @@ end
     close(refmain)
 end
 
-() -> begin # display warn not only first time and with stacktrace
-    struct AlwaysWarnLogger <: Logging.AbstractLogger
-        inner::Logging.AbstractLogger
-    end
-
-    Logging.min_enabled_level(l::AlwaysWarnLogger) = Logging.Debug
-    Logging.catch_exceptions(l::AlwaysWarnLogger) = false
-
-    # This is the key method - returning true always bypasses deduplication
-    Logging.shouldlog(l::AlwaysWarnLogger, level, _module, group, id) = true
-
-    function Logging.handle_message(l::AlwaysWarnLogger, level, message, _module, group, id, file, line; kwargs...)
-        # Handle with the inner logger
-        Logging.handle_message(l.inner, level, message, _module, group, id, file, line; kwargs...)
-        # Print stack trace for warnings
-        if level == Logging.Warn
-            println("\n=== Stack trace for warning: \"$message\" ===")
-            for frame in stacktrace()
-                println("  ", frame)
-            end
-            println("=== End stack trace ===\n")
+struct AlwaysWarnLogger <: Logging.AbstractLogger
+    inner::Logging.AbstractLogger
+end
+function Logging.handle_message(l::AlwaysWarnLogger, level, message, _module, group, id, file, line; kwargs...)
+    # Handle with the inner logger
+    Logging.handle_message(l.inner, level, message, _module, group, id, file, line; kwargs...)
+    # Print stack trace for warnings
+    if level == Logging.Warn
+        println("\n=== Stack trace for warning: \"$message\" ===")
+        for frame in stacktrace()
+            println("  ", frame)
         end
+        println("=== End stack trace ===\n")
     end
+end
+Logging.min_enabled_level(l::AlwaysWarnLogger) = Logging.Debug
+Logging.catch_exceptions(l::AlwaysWarnLogger) = false
+# This is the key method - returning true always bypasses deduplication
+Logging.shouldlog(l::AlwaysWarnLogger, level, _module, group, id) = true
 
+function interactive_display_warning()  # display warn not only first time and with stacktrace
     Logging.global_logger(AlwaysWarnLogger(Logging.global_logger()))
 end
+
 const GROUP = get(ENV, "GROUP", "All") # defined in in CI.yml
 
 @time begin

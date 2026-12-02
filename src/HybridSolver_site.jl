@@ -15,7 +15,7 @@ struct HybridSolverSite{NMC,NMCT,A} <: AbstractHybridSolver
     n_MC_test_val::Val{NMCT}
 end
 
-function HybridSolverSite(;alg = Optimisers.Adam(), n_MC_val=Val(3), n_MC_test_val=Val(300))
+function HybridSolverSite(;alg = Optimisers.Adam(), n_MC_val=Val(3), n_MC_test_val=Val(128))
     HybridSolverSite(alg, n_MC_val, n_MC_test_val)
 end
 

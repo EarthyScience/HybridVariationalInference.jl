@@ -83,23 +83,23 @@ function create_problem(; scenario)
     θMs_true_test = θMs_true[:,iall_indiv_test]
     y_true_train = y_true[:,iall_indiv_train]
     y_true_test = y_true[:,iall_indiv_test]
-    (;prob0, train_data, test_data, θP_true, θMs_true_train, θMs_true_test, θMs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o)
+    (;prob = prob0, train_data, test_data, θP_true, θMs_true_train, θMs_true_test, θMs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o)
 end 
 # make sure to use the same data
-(;prob0, train_data, test_data, θP_true, θMs_true_train, θMs_true_test, θMs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o) = create_problem(; scenario);
+(;prob, train_data, test_data, θP_true, θMs_true_train, θMs_true_test, θMs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o) = create_problem(; scenario);
 tmp = create_problem(; scenario = Val((HVI._val_value(scenario)..., :all_sites)));
 @assert tmp.train_data == train_data
 @assert tmp.θMs_true_train == θMs_true_train
 
-    #tmp = HVI.get_hybridproblem_ϕq(prob0; scenario)
-    #prob0.covar
+    #tmp = HVI.get_hybridproblem_ϕq(prob; scenario)
+    #prob.covar
 
 function fit_pointwise(prob::AbstractHybridProblem, args...; kwargs...)
     rng = Random.default_rng()
     fit_pointwise(rng, prob, args...; kwargs...)
 end
 function fit_pointwise(rng::AbstractRNG, prob::AbstractHybridProblem; 
-        n_epoch = 1_000, η=0.001, patience = 50)
+        n_epoch = 1_000, η=0.001, patience = 50, p_old = 0.9)
     #------- pointwise hybrid model fit
     solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(η))
     #solver_point = HybridPointSolver(; alg = Adam(0.01), n_batch = 30)
@@ -109,7 +109,7 @@ function fit_pointwise(rng::AbstractRNG, prob::AbstractHybridProblem;
     n_batches_in_epoch = n_site ÷ n_batch
     # n_epoch = 120
     # n_epoch = 600
-    res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, epochs = n_epoch, patience);
+    res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, epochs = n_epoch, patience, p_old);
     return(res_point)
     
     # TODO adjust to new sampling
@@ -119,7 +119,7 @@ function fit_pointwise(rng::AbstractRNG, prob::AbstractHybridProblem;
     hp, hi_agg = HVI.predict_point(prob, res_point.ϕc; scenario)
     y_pred = hi_agg.y
     θMs = hi_agg.θsM
-    # @descend_code_warntype gf(prob0o; scenario)
+    # @descend_code_warntype gf(probo; scenario)
     #@usingany UnicodePlots
     plt = scatterplot(θMs_true_train[1,:], θMs[1,:]);
     lineplot!(plt, 0, 1)
@@ -132,19 +132,19 @@ function fit_pointwise(rng::AbstractRNG, prob::AbstractHybridProblem;
     UnicodePlots.histogram(vec(y_pred) - vec(y_true_train)) # predictions centered around y_o (or y_true)
     res_point
 end
-# res_point = fit_pointwise(prob0);
+# res_point = fit_pointwise(prob);
 
 #----------- Hybrid Variational inference: HVI
 # using MLUtils
 # using Bijectors
 using JLD2
-function interactive_elbo(prob0::AbstractHybridProblem, args...; kwargs...)
+function interactive_elbo(prob::AbstractHybridProblem, args...; kwargs...)
     rng = Random.default_rng()
-    interactive_elbo(rng, prob0, args...; kwargs...)
+    interactive_elbo(rng, prob, args...; kwargs...)
 end
-function interactive_elbo(rng::AbstractRNG, prob0::AbstractHybridProblem; 
-    ϕ0c = res_point.ϕc, n_epoch=1200, η=0.0002, patience=50,
-    n_MC_val=Val(3), n_MC_test_val=Val(300),
+function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem; 
+    ϕ0c, n_epoch=1200, η=0.0002, patience=200, n_loss_smooth = 10,
+    n_MC_val=Val(3), n_MC_test_val=Val(128),
     loss_mode = NegElbo(), p_old = 0.9,)
     #----------- HVI without strong prior on θmean
     # lower learning rate
@@ -152,18 +152,18 @@ function interactive_elbo(rng::AbstractRNG, prob0::AbstractHybridProblem;
     #ϕ0c = res_point.ϕc
     #n_epoch = 1200
     #exp.(res_point.ϕc.ϕqP.μζP)
-    res_elbo1 = solve(rng, prob0, solver_post, loss_mode; ϕ0c, scenario, 
-        epochs=n_epoch, patience, p_old,
+    res_elbo1 = solve(rng, prob, solver_post, loss_mode; ϕ0c, scenario, 
+        epochs=n_epoch, patience, p_old, n_loss_smooth,
         #show_train_loss = Val(true)
         );
-    @show res_elbo1.epoch_best, res_elbo1.epoch_old
+    #@show res_elbo1.epoch_best, res_elbo1.epoch_old
     return res_elbo1
 
     () -> begin
         res_elbo = res_elbo1;
         exp.(res_elbo.ϕc.ϕqP.μζP)
         n_sample_pred = 60
-        hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob0, res_elbo.ϕc; scenario, n_sample_pred);
+        hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob, res_elbo.ϕc; scenario, n_sample_pred);
         hp_stat.θsP[1,:]  
         hi_agg_stat.θsM[1,:,1]
         hp = map(x -> x[:,Val(:mean)], hp_stat)
@@ -182,19 +182,19 @@ function interactive_elbo(rng::AbstractRNG, prob0::AbstractHybridProblem;
         solver_post_cor =  HybridSolverSite(; 
             alg = OptimizationOptimisers.Adam(0.005), n_MC_val=Val(60))
         n_epoch = 200
-        res_elbo2 = solve(prob0, solver_post_cor, NegElbo(); ϕ0c = res_elbo.ϕc, scenario, 
+        res_elbo2 = solve(prob, solver_post_cor, NegElbo(); ϕ0c = res_elbo.ϕc, scenario, 
             epochs=n_epoch, );
         #n_epoch = 20
-        res_covar = solve(prob0, solver_post_cor, HVI.NegLogDensityCovar(); ϕ0c = res_elbo1.ϕc, scenario, 
+        res_covar = solve(prob, solver_post_cor, HVI.NegLogDensityCovar(); ϕ0c = res_elbo1.ϕc, scenario, 
             epochs=n_epoch,
             #show_train_loss = Val(true)
             );
-        res_covar2 = solve(prob0, solver_post_cor, HVI.NegLogDensityCovar(); ϕ0c = res_covar.ϕc, scenario, 
+        res_covar2 = solve(prob, solver_post_cor, HVI.NegLogDensityCovar(); ϕ0c = res_covar.ϕc, scenario, 
             epochs=1,
             #show_train_loss = Val(true)
             );
 
-        res_elbo = solve(prob0, solver_post_cor, NegElbo(); ϕ0c = res_covar.ϕc, scenario, 
+        res_elbo = solve(prob, solver_post_cor, NegElbo(); ϕ0c = res_covar.ϕc, scenario, 
             epochs=n_epoch, );
         # gets worth on test loss - overfitting? separate train and test data
     end
@@ -204,9 +204,9 @@ function interactive_elbo(rng::AbstractRNG, prob0::AbstractHybridProblem;
         fname_elbo60 = "intermediate/elbo60_$(last(HVI._val_value(scenario))).jld2"
         @show fname_elbo60
         #JLD2.save(fname_probos, Dict("prob1o" => prob1o, "prob2o" => prob2o))
-        JLD2.save(fname_elbo60, Dict("prob0"=> prob0, "res_elbo" => res_elbo))
+        JLD2.save(fname_elbo60, Dict("prob"=> prob, "res_elbo" => res_elbo))
         #prob, res_elbo = JLD2.load(fname_elbo60, "prob", "res_elbo")
-        prob0, res_elbo = JLD2.load(fname_elbo60, "prob0", "res_elbo")
+        prob, res_elbo = JLD2.load(fname_elbo60, "prob", "res_elbo")
     end
 
     () -> begin # load the non-covar scenario, and neglect_cor scenario
@@ -275,7 +275,7 @@ function interactive_elbo(rng::AbstractRNG, prob0::AbstractHybridProblem;
 
         # test predicting correct obs-uncertainty of predictive posterior
         n_sample_pred = 400
-        hp_samp, hi_agg_samp = HVI.sample_posterior(rng, prob0, res_elbo.ϕc; 
+        hp_samp, hi_agg_samp = HVI.sample_posterior(rng, prob, res_elbo.ϕc; 
             scenario, 
             n_sample_pred,
             );
@@ -461,8 +461,8 @@ function interactive_elbo(rng::AbstractRNG, prob0::AbstractHybridProblem;
         scatterplot(θ1c[:r0, :], θ1c[:K1, :])  # no correlation (modeled independent)
     end
 end # interactive_elbo
-# res_elbo = interactive_elbo(prob0; n_epoch=8_000, patience = 1_000);
-# res_elbo = interactive_elbo(prob0; n_epoch=8_000, patience = 1_000, loss_mode = NegElboFixϕgμI());
+# res_elbo = interactive_elbo(prob; n_epoch=8_000, patience = 1_000);
+# res_elbo = interactive_elbo(prob; n_epoch=8_000, patience = 1_000, loss_mode = NegElboFixϕgμI());
 # @usingany UnicodePlots
 # UnicodePlots.scatterplot(1:length(res_elbo.loss_test_hist), last.(res_elbo.loss_test_hist))
 
@@ -482,7 +482,6 @@ macro vn(args...)
 end
 include("scratch_include.jl")
 
-prob = HybridProblem(prob0);
 (; θM, θP) = get_hybridproblem_par_templates(prob; scenario)
 n_θP, n_θM  = length.((θP, θM))
 
@@ -924,7 +923,7 @@ using DataFrames
 
 
 function compare_ζcorrection(rng_seed = 118)
-    pt = get_hybridproblem_par_templates(prob0)
+    pt = get_hybridproblem_par_templates(prob)
     keysP = keys(pt.θP)
     keysM = keys(pt.θM)
     fname_chains = (
@@ -968,6 +967,7 @@ function compare_ζcorrection(rng_seed = 118)
     i_par = 1
     #i_par = 2
     get_MPar_name = (i_par) -> string(keys(θM)[i_par])
+    #
     #fig = Makie.scatter(θMs_true[1,:], meansM.mc_θ_all[1,:])
     fig = Makie.scatter(θMs_true[i_par,1:n_indiv_train], meansM.mc_θ_all[i_par,1:n_indiv_train];
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel=get_MPar_name(i_par) * " MC all sites" ));
@@ -990,9 +990,9 @@ function compare_ζcorrection(rng_seed = 118)
         hvi_batchall_covar = Val((:allsites, :covarK2)),
         # hvi_batchall = Val((:allsites,)),
         hvi_batch10th_covar = Val((:covarK2,)),
-        hvi_batch10th = Val(()),
-        hvi_batch10th_2 = Val((:init2,)),
-        hvi_neglectcor = Val((:neglect_cor,)),
+        hvi_batch10th_covar2 = Val((:covarK2, :init2,)),
+        # hvi_batch10th = Val(()),
+        # hvi_neglectcor = Val((:neglect_cor,)),
         )
     combine_scenarios = (scenario::Val{scen}, hvi_scenario::Val{hvi_scen}) where {scen, hvi_scen} = Val((scen..., hvi_scen...))
     scenarios = map(s -> @inferred(combine_scenarios(scenario, s)), hvi_scenarios) 
@@ -1007,25 +1007,25 @@ function compare_ζcorrection(rng_seed = 118)
         rng1 = :init2 ∈ HVI._val_value(scenario_comb) ? StableRNG(rng_seed2) : StableRNG(rng_seed)
         prob = create_problem(;scenario = scenario_comb)[1]
         # first fit the location
-        res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = 200);    
-        # res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = nothing);    
-        # UnicodePlots.scatterplot(Base.first.(res_point.loss_test_hist[3:end]), Base.last.(res_point.loss_test_hist[3:end]))
-        _, hi_agg = HVI.predict_point(prob, res_point.ϕc; keys_predict_indiv=(:ζsM,:θsM, :y), keys_predict_pop=());
-        #scatterplot(train_data.y_o[1,:], hi_agg.y[1,:])
-        scatterplot(log.(θMs_true_train[1,:]), hi_agg.ζsM[1,:])
-        # next fit the uncertainty, starting from som e
-        res_elbo1 = interactive_elbo(rng1, prob; ϕ0c = res_point.ϕc_old, n_epoch=8_000, 
-            patience = 200, η=0.0005,
+        res = res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = 20, p_old = 0.8);    
+        # pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist[3:end]), Base.last.(res.loss_test_hist[3:end])); vline!(pl, [res.epoch_best, res.epoch_old] .- 3)
+        # next fit the uncertainty, starting from some not overfitted value
+        res = res_elbo1 = interactive_elbo(rng1, prob; ϕ0c = res_point.ϕc_old, n_epoch=8_000, 
+            patience = 50, η=0.001,
             loss_mode = NegElboFixϕgμI(),
             );
-        # UnicodePlots.scatterplot(Base.first.(res_elbo1.loss_test_hist), Base.last.(res_elbo1.loss_test_hist))
-        #@assert res_elbo1.ϕc.ϕg == res_point.ϕc.ϕg
-        # fit both together, with higher N_MC
-        res_elbo = interactive_elbo(rng1, prob; ϕ0c = res_elbo1.ϕc, n_epoch=8_000, 
-            patience = 200, η=0.0005,
-            n_MC_val=Val(60)
+        # pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist), Base.last.(res.loss_test_hist)); vline!(pl, [res.epoch_best, res.epoch_old])
+        @assert res_elbo1.ϕc.ϕg == res_point.ϕc_old.ϕg
+        # fit both together, with higher N_MC and lower learning rate
+        res = res_elbo = interactive_elbo(rng1, prob; ϕ0c = res_elbo1.ϕc, n_epoch=8_000, 
+            patience = 200, η=0.0001,
+            n_MC_val=Val(8),
+            n_MC_test_val=Val(128),
+            n_loss_smooth = 10,
             );
-        # UnicodePlots.scatterplot(Base.first.(res_elbo.loss_test_hist), Base.last.(res_elbo.loss_test_hist))
+        #pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist), Base.last.(res.loss_test_hist)); vline!(pl, [res.epoch_best, res.epoch_old])
+
+        # scatterplot(Base.first.(res_elbo.loss_test_hist), Base.last.(res_elbo.loss_test_hist))
         # res_elbo.ϕc.ϕqP.μζP[1] = log.(2.0) # try setting to true value but goes back
         #res_elbo = interactive_elbo(ϕ0c = res_elbo.ϕc, n_epoch=400); # overfitting?
         #res_elbo = interactive_elbo(ϕ0c = res_elbo.ϕc, n_epoch=2_000); # overfitting?
@@ -1036,7 +1036,7 @@ function compare_ζcorrection(rng_seed = 118)
             DataFrame(hp_samp.θsP', collect(keys(CA.getaxes(hp_samp.θsP)[1]))),
             (DataFrame(hi_agg_samp.θsM[:,:,i]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i")) for i in i_indiv_plot)...,
         );
-        _, batchsize = get_hybridproblem_n_indiv_train_and_batch(prob0)
+        _, batchsize = get_hybridproblem_n_indiv_train_and_batch(prob)
         # if (n_indiv_test % batchsize) != 0
         #     @warn("Number of siztes in testdata=$n_indiv_test is not a "*
         #         "multiple of problems batchsize=$batchsize. Using all sites as " *
@@ -1071,24 +1071,33 @@ function compare_ζcorrection(rng_seed = 118)
     end
     dfs_hvi = map(x -> x.df_hvi, prob_elbo_dfs);
     dfs_hvi_test = map(x -> x.df_hvi_test, prob_elbo_dfs);
-    # :hvi_batchall_covar 
-    #dfs_hvi_plot = dfs_hvi; #dfs_hvi[(:hvi_batchall, :hvi_batch10th, :hvi_batch10th_covar)];
-    dfs_hvi_plot = dfs_hvi[(:hvi_batchall_covar, :hvi_batch10th, :hvi_batch10th_2, :hvi_batch10th_covar)];
-    fig = pairplot(
-        (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
-        for (chn12, label) in zip(chnst12, keys(chnst12)))..., 
-        (PairPlots.Series(df_hvi, label=string(label))
-        for (df_hvi, label) in zip(dfs_hvi_plot, keys(dfs_hvi_plot)))..., 
-        PairPlots.Truth(NamedTuple{map(Symbol, (keys(first(chnst12))...,))}(
-            vcat(θP_true, vec(θMs_true[:,i_indiv_plot]))),
-            label="True Value")            
-        );
-    Label(fig[0,:], "Comparing posterior on training data")        
-    fig
-    () -> begin
-        save("intermediate/pairplots_omitr0.svg", fig)
+    #
+    dfs_hvi_plot = dfs_hvi[(:hvi_neglectcor, :hvi_batch10th, :hvi_batch10th_covar)];
+    pair_plot_dfs_train = (dfs_hvi_plot) -> begin
+        fig = pairplot(
+            (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
+            for (chn12, label) in zip(chnst12, keys(chnst12)))..., 
+            (PairPlots.Series(df_hvi, label=string(label))
+            for (df_hvi, label) in zip(dfs_hvi_plot, keys(dfs_hvi_plot)))..., 
+            PairPlots.Truth(NamedTuple{map(Symbol, (keys(first(chnst12))...,))}(
+                vcat(θP_true, vec(θMs_true[:,i_indiv_plot]))),
+                label="True Value")            
+            );
+        Label(fig[0,:], "Comparing posterior on training data")        
+        fig
     end
-    dfs_hvi_test_plot = dfs_hvi_test[(:hvi_batchall_covar, :hvi_batch10th, :hvi_batch10th_2, :hvi_batch10th_covar)];
+    fig_cor = pair_plot_dfs_train(dfs_hvi_plot)
+    () -> begin
+        save("intermediate/pairplots_train_cor.svg", fig_cor)
+    end
+    #
+    dfs_hvi_plot = dfs_hvi[(:hvi_batchall_covar, :hvi_batch10th_covar, :hvi_batch10th_covar2)];
+    fig_train = pair_plot_dfs_train(dfs_hvi_plot)
+    () -> begin
+        save("intermediate/pairplots_train.svg", fig_train)
+    end
+    #
+    dfs_hvi_test_plot = dfs_hvi_test[(:hvi_batchall_covar, :hvi_batch10th_covar, :hvi_batch10th_covar2)];
     fig_test = pairplot(
         (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
         for (chn12, label) in zip(chnst12_test, keys(chnst12_test)))..., 
@@ -1101,7 +1110,7 @@ function compare_ζcorrection(rng_seed = 118)
     Label(fig_test[0,:], "Comparing posterior on test data")        
     fig_test
     () -> begin
-        save("intermediate/pairplots_test_omitr0.svg", fig_test)
+        save("intermediate/pairplots_test.svg", fig_test)
     end
     #
     # compute and plot sd of hvi inversions at training sites
@@ -1150,7 +1159,53 @@ function compare_ζcorrection(rng_seed = 118)
     () -> begin
         save("intermediate/sdplot_mc_hvi_zeta_" * get_MPar_name(i_par) * ".svg", fig)
     end
-
+    
+    () -> begin  # look at stronger correlations pop/indiv
+        #    not really seen in the plots and not really taken up by HMC 
+        #    rather correlating to the misfit between true data and HMC estimate
+        # compute those correlations from MC sample
+        chn = chnst.mc_θ_train
+        pos_θM = pt.θM; pos_θM .= 1:length(pt.θM); pos_θM = convert.(Int, pos_θM)
+        i_indiv = 1
+        i_θI = 1
+        corrs = map(pos_θM) do i_θI
+            corrs = map(1:n_indiv_train) do i_indiv
+                cor(vec(Array(chn[@vn(θP[1])])), vec(Array(chn[@varname(θMs[i_θI,i_indiv])])))
+            end
+        end
+        UnicodePlots.histogram(corrs[1]) # slightly stronger correlations with r1
+        UnicodePlots.histogram(corrs[2])
+        ρmin, i_indiv_min = findmin(corrs[1]) 
+        ρmax, i_indiv_max = findmax(corrs[1]) 
+        i_indiv_plot = (i_indiv_min, i_indiv_max)
+        # sample hvi results for i_indiv_plot
+        #(prob, res_elbo) = first(zip(probs, res_elbos));
+        dfs_hvi_cor = NamedTuple{keys(res_elbos)}(map(zip(probs, res_elbos)) do (prob, res_elbo)
+            hp_samp, hi_agg_samp = HVI.sample_posterior(rng1, prob, res_elbo.ϕc;
+                n_sample_pred,
+                );
+            df_hvi = hcat(
+                DataFrame(hp_samp.θsP', collect(keys(CA.getaxes(hp_samp.θsP)[1]))),
+                DataFrame(hi_agg_samp.θsM[:,:,i_indiv_min]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i_indiv_min")),    
+                DataFrame(hi_agg_samp.θsM[:,:,i_indiv_max]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i_indiv_max")),
+            );
+        end)
+        chn_cor = cut2Ms(chn, keysP, keysM; ichains=i_indiv_plot)
+        df_hvi = first(dfs_hvi_cor); label = first(keys(dfs_hvi_cor))
+        fig = pairplot(
+            PairPlots.Series(DataFrame(chn_cor)[:,3:end], label="MC_train"),
+            (PairPlots.Series(df_hvi, label=string(label))
+            for (df_hvi, label) in zip(dfs_hvi_cor, keys(dfs_hvi_cor)))..., 
+            PairPlots.Truth(NamedTuple{map(Symbol, (keys(chn_cor)...,))}(
+                vcat(θP_true, vec(θMs_true[:,i_indiv_plot]))),
+                label="True Value")            
+            );
+        Label(fig[0,:], "Comparing posterior on training data of strong population-individual correlations")        
+        fig
+        () -> begin
+            save("intermediate/pariplot_indiv_cors.svg", fig)
+        end
+    end
 end
 
 function interactive_after_sample() 

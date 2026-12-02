@@ -34,10 +34,8 @@ prob0 = DoubleMM.DoubleMMCase()
 #scenario = Val((:use_Lux,:usePopPBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
 #scenario = Val((:use_Lux,:useSitePBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
 #scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) 
-scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goes away from truth including r0
-
-
-
+#scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goes away from truth including r0
+scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,:covarK2)) 
 
 #-------------------------------------------------------------
 @testset "grad_neg_elbo_sites" begin
@@ -115,6 +113,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goe
     #
     local sample_args_rev, res0, gradh0
     sample_args_rev = (; sample_args..., is_testmode=false)
+    #
     res0, gradh0 = @inferred CP.grad_neg_elbo_sites(
         h0, (;), CP.NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; n_MC_val,
         #n_workers = 3,

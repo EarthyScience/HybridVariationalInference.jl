@@ -55,11 +55,13 @@ function neg_elbo_sites!(
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
     # (n_M x n_sit)  or (n_M x n_MC x n_sit)    
-    #ϕms_buffer_key = isnothing(pbm_covar_indices) ? :ϕms : :ϕms_mcs
-    # TODO implement global modifcation of mean individual parameters by covariates
+    ϕms_buffer_key = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
+        :ϕms : :ϕms_mcs
+    #ϕms_buffer_key = (isnothing(pbm_covar_indices)) ? :ϕms : :ϕms_mcs
+    # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
-    ϕms_buffer_key = :ϕms 
-    # TODO remove pbm_covar_indices from g_apply
+    #   and remove pbm_covar_indices from g_apply
+    # ϕms_buffer_key = :ϕms 
     #g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
     g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT

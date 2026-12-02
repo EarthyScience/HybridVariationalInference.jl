@@ -22,7 +22,7 @@ import CommonSolve: solve
 using Lux  # in order to load extension
 
 # TODO actually construct NANs in driver
-scenario_base = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,))  
+scenario_base = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,:covarK2,))  
 scenario = scenario_base
 scen = CP._val_value(scenario)
 
@@ -42,12 +42,14 @@ function test_driverNaN(scenario::Val{scen})  where scen
         ϕ0c = res_point.ϕc_old, 
         epochs = 1_000, 
         patience = 200,);
-    solver_elbo =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001),
-        n_MC_val = Val(12), n_MC_test_val = Val(60) )
+    @assert res_elbo1.ϕc.ϕg == res_point.ϕc_old.ϕg
+    solver_elbo =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.0001),
+        n_MC_val = Val(16), n_MC_test_val = Val(128) )
     res_elbo = solve(rng, prob, solver_elbo, NegElbo(); 
         ϕ0c = res_elbo1.ϕc, 
         epochs = 1_000, 
-        patience = 20,);
+        patience = 200,);
+    #scatterplot(first.(res_elbo.loss_test_hist), last.(res_elbo.loss_test_hist))
     @test all(map(x -> all(isfinite, x), res_elbo.ϕc))
 end
 
@@ -58,7 +60,8 @@ end
 end
 
 @testset "HybridPointSolver noglobals" begin
-    scenario = Val((HVI._val_value(scenario_base)..., :no_globals))
+    # with no population parameters, cannot have covariates with population parameters
+    scenario = Val((setdiff(HVI._val_value(scenario_base), (:covarK2,))..., :no_globals))
     test_driverNaN(scenario)
 end
 

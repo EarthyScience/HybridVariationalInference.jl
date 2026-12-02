@@ -75,10 +75,11 @@ function grad_neg_elbo_sites(
     use_ϕm_matrix = isnothing(pbm_covar_indices)
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
-    #ϕms_buffer_key = isnothing(pbm_covar_indices) ? :ϕms : :ϕms_mcs
-    # TODO implement global modifcation of mean individual parameters by covariates
+    ϕms_buffer_key = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
+        :ϕms : :ϕms_mcs
+    # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
-    ϕms_buffer_key = :ϕms 
+    # ϕms_buffer_key = :ϕms 
     check_elbo_helpers(h, xM, pbm_covar_indices; n_ϕg = length(ϕg))
     n_cov, n_indiv_batch = size(xM)
     n_θP, n_MC = size(h.ζsP)
@@ -132,9 +133,9 @@ function grad_neg_elbo_sites(
     # copy SharedArray into preallocated plain array for ∂elbo_∂θP
     ∂elbo_∂ϕqm = gradh.∂elbo_∂ϕqm 
     copyto!(∂elbo_∂ϕqm, gradh.dϕmvecs) # copy from shared array
-    # in order to fit uncertainty components withoug overfitting the locations by the g ML
+    # in order to fit uncertainty components without overfitting the locations by the g ML
     #   model, provide a loss_mode where g is not optimized for location
-    #   i.e. where the cotangent of the ouptus mu are set to zero (and do not propagate)
+    #   i.e. where the cotangent of the outputs mu are set to zero (and do not propagate)
     #   but other compoents of g, such as scaling uncertainty are still optimized
     if loss_mode isa NegElboFixϕgμI
         n_θI = axis_length(_val_value(nljoint_args_fix.f!.axθcomp)[2])
