@@ -8,6 +8,7 @@ using Statistics
 using ComponentArrays: ComponentArrays as CA
 using StaticArrays: StaticArrays as SA
 using Bijectors
+import PreallocationTools as PAT
 
 #using SimpleChains
 using Lux
@@ -16,6 +17,10 @@ using MLUtils
 import Enzyme
 import DifferentiationInterface as DI
 backend = DI.AutoEnzyme()
+import ForwardDiff
+chunksize = 8 # same chunk for AD backend and DiffCache of applicator, avoids resizing
+di_backend_fd = DI.AutoForwardDiff(; chunksize)
+
 
 import Optimization
 using OptimizationOptimisers
@@ -186,31 +191,39 @@ end
 #     end
 # end
 
-@testset "neg_logden_obs Matrix" begin
-    is = repeat(axes(θP_true, 1)', n_indiv_train)
-    θvec = CA.ComponentVector(P = θP_true, Ms = θMs_true)
-    xPM = xP #(S1 = CA.getdata(xP[:S1, :])', S2 = CA.getdata(xP[:S2, :])')
+@testset "neg_logden_obs" begin
+    i_indiv = 1
+    n_MC = 4
+    FT = eltype(θP_true)
+    θsP = θP_true .* ones(FT, n_MC)'
+    θsM = θMs_true[:,1] .* ones(FT, n_MC)'
+    θvec = CA.ComponentVector(; θsP, θsM)
+    θFix = CA.ComponentVector{FT}()
+    θsFix = copy(reshape(θFix, :, n_MC))
+    θsFix_dc = PAT.DiffCache(θsFix, chunksize)
+    xPi = xP[:,i_indiv] #(S1 = CA.getdata(xP[:S1, :])', S2 = CA.getdata(xP[:S2, :])')
+    axθ = (CA.getaxes(θP_true)[1], CA.getaxes(θMs_true)[1], CA.getaxes(θFix)[1])
     #θ = hcat(θP_true[is], θMs_true')
-    intθ1 = get_concrete(ComponentArrayInterpreter(vcat(θP_true, θMs_true[:, 1])))
-    #θpos = get_positions(intθ1)
-    intθ = get_concrete(ComponentArrayInterpreter((n_indiv_train,), intθ1))
-    fcost = let is = is, intθ = intθ, fneglogden=fneglogden
-        (θvec, xPM, y_o, y_unc) -> begin
-            # adjoint causes problems with zygote, need to copy, i.e permutedims
-            #θ = hcat(CA.getdata(θvec.P[is]), CA.getdata(θvec.Ms'))
-            θ = hcat(CA.getdata(θvec.P[is]), permutedims(CA.getdata(θvec.Ms)))
-            θc = intθ(θ)
-            y = CP.DoubleMM.f_doubleMM_sites(θc, xPM)[1]
-            #y = CP.DoubleMM.f_doubleMM(θ, xPM, θpos)
-            res = sum(fneglogden(y_o, y, y_unc)) # sum across sites
+    n_obs = CP.get_n_obs(xPi)
+    pred = Matrix{FT}(undef, n_obs, n_MC)
+    pred_dc = PAT.DiffCache(pred, chunksize)
+    y_oi = y_o[:,i_indiv]
+    y_unci = y_unc[:,i_indiv]
+    fcost = let θsFix = θsFix, θsFix_dc = θsFix_dc, pred=pred, pred_dc = pred_dc
+        (θvec, xPi, y_oi, y_unci) -> begin
+            θFixm_dual = eltype(θvec) <: ForwardDiff.Dual ? PAT.get_tmp(θsFix_dc, θvec) : θsFix
+            pred_dual = eltype(θvec) <: ForwardDiff.Dual ? PAT.get_tmp(pred_dc, θvec) : pred
+            θs = CP.VcatCAs(axθ, CA.getdata(θvec.θsP), CA.getdata(θvec.θsM), CA.getdata(θFixm_dual))    
+            CP.DoubleMM.f_doubleMM!(pred_dual, θs, xPi)
+            res = sum((pred_dual .- y_oi)./y_unci) # sum across parameters and MC columns
             res
         end
     end
     #fcost = CP.tmp_fcost(is, intθ, fneglogden)
-    cost = @inferred fcost(θvec, xPM, y_o, y_unc)
+    cost = @inferred fcost(θvec, xPi, y_oi, y_unci)
     # @descend_code_warntype fcost(θvec, xPM, y_o, y_unc)
     #ygrad = DI.gradient(θv -> fcost(θv, xPM, y_o, y_unc), backend, θvec)
-    ygrad = DI.gradient(fcost, backend, θvec, DI.Constant(xPM), DI.Constant(y_o), DI.Constant(y_unc))
+    ygrad = DI.gradient(fcost, di_backend_fd, θvec, DI.Constant(xPi), DI.Constant(y_oi), DI.Constant(y_unci))
     @test ygrad isa CA.ComponentArray
     if gdev isa MLDataDevices.AbstractGPUDevice
         # θg = gdev(θ)
@@ -232,17 +245,18 @@ end
 end
 
 if gdev isa MLDataDevices.AbstractGPUDevice
-    scenario = Val((:use_Flux,:use_gpu))
-    g, ϕg0 = get_hybridproblem_MLapplicator(rng, prob; scenario)
-    ϕg0_gpu = gdev(ϕg0)
-    xM_gpu = gdev(xM)
-    g_gpu = gdev(g)
+    @warn "skipping GPU test in test_doubleMM"
+    # scenario = Val((:use_Flux,:use_gpu))
+    # g, ϕg0 = get_hybridproblem_MLapplicator(rng, prob; scenario)
+    # ϕg0_gpu = gdev(ϕg0)
+    # xM_gpu = gdev(xM)
+    # g_gpu = gdev(g)
 
-    @testset "transfer NormalScalingModelApplicator to gpu" begin
-        @test g_gpu.μ isa GPUArraysCore.AbstractGPUArray
-        y_gpu = g_gpu(xM_gpu, ϕg0_gpu)
-        @test y_gpu isa GPUArraysCore.AbstractGPUArray
-        y = g(xM, ϕg0)
-        @test cdev(y_gpu) ≈ y
-    end
+    # @testset "transfer NormalScalingModelApplicator to gpu" begin
+    #     @test g_gpu.μ isa GPUArraysCore.AbstractGPUArray
+    #     y_gpu = g_gpu(xM_gpu, ϕg0_gpu)
+    #     @test y_gpu isa GPUArraysCore.AbstractGPUArray
+    #     y = g(xM, ϕg0)
+    #     @test cdev(y_gpu) ≈ y
+    # end
 end

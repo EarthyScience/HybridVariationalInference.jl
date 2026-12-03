@@ -27,158 +27,17 @@ const int_θdoubleMM = get_concrete(
     ComponentArrayInterpreter(flatten1(CA.ComponentVector(; θP, θM))))
 
 """
-    f_doubleMM(θc_tr::CA.ComponentVector{ET}, x) where ET
+    f_doubleMM!(pred, θ, x) where ET
 
 Example process based model (PBM) predicts a double-monod constrained rate
 for different substrate concentration vectors, `x.S1`, and `x.S2` for a single site.
-θc_tr is a ComponentVector with scalar parameters as components: `r0`, `r1`, `K1`, and `K2`
+θ is ComponentnMatrix similar parameter columns as components: `r0`, `r1`, `K1`, and `K2`
 
 It predicts a rate for each entry in concentrations:
 `y = r0 .+ r1 .* x.S1 ./ (K1 .+ x.S1) .* x.S2 ./ (K2 .+ x.S2)`.
 
 It is defined as 
 ```julia
-function f_doubleMM(θc_tr::ComponentVector{ET}, x) where ET
-    # extract parameters not depending on order, i.e whether they are in θP or θM
-    # r0 = θc_tr[:r0]
-    (r0, r1, K1, K2) = map((:r0, :r1, :K1, :K2)) do par
-        getdata(θc_tr[par])::ET
-    end
-    y = r0 .+ r1 .* x.S1 ./ (K1 .+ x.S1) .* x.S2 ./ (K2 .+ x.S2)
-    return (y)
-end
-```
-"""
-function f_doubleMM(θc::CA.ComponentVector{ET}, x) where ET
-    # extract parameters not depending on order, i.e whether they are in θP or θM
-    GPUArraysCore.allowscalar() do # index to scalar parameter in parameter vector
-        #θc = intθ1(θ)
-        #using ComponentArrays: ComponentArrays as CA
-        #r0, r1, K1, K2 = θc[(:r0, :r1, :K1, :K2)] # does not work on Zygote+GPU
-        # (r0, r1, K1, K2) = map((:r0, :r1, :K1, :K2)) do par
-        #     # vector will be repeated when broadcasted by a matrix
-        #     CA.getdata(θc[par])::ET
-        # end
-        @unpack r0, r1, K1, K2 = θc
-        # r0 = θc[:r0]
-        # r1 = θc[:r1]
-        # K1 = θc[:K1]
-        # K2 = θc[:K2]
-        lim1 = x.S1 ./ (K1 .+ x.S1)
-        lim2 = x.S2 ./ (K2 .+ x.S2)
-        y = r0 .+ r1 .* lim1 .* lim2
-        return (y, vcat(lim1, lim2)) # in addition to y return the limitations as a vector
-    end
-end
-
-"""
-    f_doubleMM_sites(θc_tr::CA.ComponentMatrix, xPc::CA.ComponentMatrix)
-
-Example process based model (PBM) that predicts for a batch of sites.
-
-Arguments
-- `θc_tr`: parameters with one row per site and symbolic column index 
-- `xPc`: model drivers with one column per site, and symbolic row index
-
-Returns a matrix `(n_obs x n_indiv)` of predictions.
-
-```julia
-function f_doubleMM_sites(θc_tr::ComponentMatrix, xPc::ComponentMatrix)
-    # extract several covariates from xP
-    ST = typeof(CA.getdata(xPc)[1:1,:])  # workaround for non-type-stable Symbol-indexing
-    S1 = (CA.getdata(xPc[:S1,:])::ST)   
-    S2 = (CA.getdata(xPc[:S2,:])::ST)
-    #
-    # extract the parameters as vectors that are row-repeated into a matrix
-    VT = typeof(CA.getdata(θc_tr)[:,1])   # workaround for non-type-stable Symbol-indexing
-    n_obs = size(S1, 1)
-    rep_fac = ones_similar_x(xPc, n_obs)      # to reshape into matrix, avoiding repeat
-    (r0, r1, K1, K2) = map((:r0, :r1, :K1, :K2)) do par
-        p1 = CA.getdata(θc_tr[:, par]) ::VT
-        #(r0 .* rep_fac)'    # move to computation below to save allocation
-        #repeat(p1', n_obs)  # matrix: same for each concentration row in S1
-    end
-    #
-    # each variable is a matrix (n_obs x n_indiv)
-    #r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
-    (r0 .* rep_fac)' .+ (r1 .* rep_fac)' .* S1 ./ ((K1 .* rep_fac)' .+ S1) .* S2 ./ ((K2 .* rep_fac)' .+ S2)
-end
-```
-"""
-function f_doubleMM_sites(θc_tr::CA.ComponentMatrix, xPc::CA.ComponentMatrix)
-    # extract several covariates from xP
-    # ST = typeof(CA.getdata(xPc)[1:1,:])  # workaround for non-type-stable Symbol-indexing
-    # S1 = (CA.getdata(xPc[:S1,:])::ST)   
-    # S2 = (CA.getdata(xPc[:S2,:])::ST)
-    S1 = view(xPc, Val(:S1), :)
-    S2 = view(xPc, Val(:S2), :)
-
-    # S1 = @view CA.getdata(xPc[Val(:S1),:])
-    # S2 = @view CA.getdata(xPc[Val(:S2),:])
-    is_valid = isfinite.(S1) .&& isfinite.(S2)
-    #
-    # extract the parameters as vectors that are row-repeated into a matrix
-    # VT = typeof(CA.getdata(θc_tr)[:,1])   # workaround for non-type-stable Symbol-indexing
-    # #n_obs = size(S1, 1)
-    # #rep_fac = HVI.ones_similar_x(xPc, n_obs) # to reshape into matrix, avoiding repeat
-    # #is_dummy = isnan.(S1) .|| isnan.(S2)
-    
-    # (r0, r1, K1, K2) = map((:r0, :r1, :K1, :K2)) do par
-    #     p1 = CA.getdata(θc_tr[:, par]) ::VT
-    #     #Main.@infiltrate_main
-    #     # tmp = Zygote.gradient(p1 -> sum(repeat_rowvector_dummy(p1', is_dummy)), p1)[1]
-    #     #p1_mat = repeat_rowvector_dummy(p1', is_dummy)
-    #     p1_mat = is_valid .* p1' # places zeros in dummy positions, prevents gradients there
-    #     #repeat(p1', n_obs)  # matrix: same for each concentration row in S1
-    #     #(rep_fac .* p1')    # move to computation below to save allocation
-    # end
-    #
-    # inline function to fuse all into one dot-expression
-
-    #@inline θ(par::Val) = is_valid .* CA.getdata(view(θc_tr,:, par))'
-
-    # need to multiply already each parameter by is_valid to prevent nan_inf_gradients
-    r0 = is_valid .* CA.getdata(θc_tr[:, Val(:r0)])'
-    r1 = is_valid .* CA.getdata(θc_tr[:, Val(:r1)])'
-    K1 = is_valid .* CA.getdata(θc_tr[:, Val(:K1)])'
-    K2 = is_valid .* CA.getdata(θc_tr[:, Val(:K2)])'
-
-    # each variable is a matrix (n_obs x n_indiv)
-    #r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
-    lim1 = S1 ./ (K1 .+ S1)
-    lim2 = S2 ./ (K2 .+ S2)
-    y = r0 .+ r1 .* lim1 .* lim2
-    return (y, vcat(lim1, lim2)) # in addition to y return the limitations as a vector
-    #(rep_fac .* r0') .+ (rep_fac .* r1') .* S1 ./ ((rep_fac .* K1') .+ S1) .* S2 ./ ((rep_fac .* K2') .+ S2)
-end
-
-# function f_doubleMM_sites_notr(θc::CA.ComponentMatrix, xPc::CA.ComponentMatrix)
-#     S1 = view(xPc, Val(:S1), :)
-#     S2 = view(xPc, Val(:S2), :)
-#     is_valid = isfinite.(S1) .&& isfinite.(S2)
-#     # need to multiply already each parameter by is_valid to prevent nan_inf_gradients
-#     r0 = is_valid .* CA.getdata(θc_tr[Val(:r0),:])
-#     r1 = is_valid .* CA.getdata(θc_tr[Val(:r1),:])
-#     K1 = is_valid .* CA.getdata(θc_tr[Val(:K1),:])
-#     K2 = is_valid .* CA.getdata(θc_tr[Val(:K2),:])
-#     # each variable is a matrix (n_obs x n_indiv)
-#     #r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
-#     lim1 = S1 ./ (K1 .+ S1)
-#     lim2 = S2 ./ (K2 .+ S2)
-#     y = r0 .+ r1 .* lim1 .* lim2
-# end
-
-function f_doubleMM_pop!(pred, θs, xPc::CA.ComponentVector{T}) where T
-    S1 = view(xPc, Val(:S1), :)
-    S2 = view(xPc, Val(:S2), :)
-    # is_valid = isfinite.(S1) .&& isfinite.(S2)
-    @row_valviews r0, r1, K1, K2 = θs
-    # each variable is a matrix (n_obs x n_indiv)
-    pred .= r0' .+ r1' .* S1 ./ (K1' .+ S1) .* S2 ./ (K2' .+ S2)
-    pred
-end
-
-function f_doubleMM!(pred, θs, xPc::CA.ComponentVector{T}) where T
     S1 = view(xPc, Val(:S1), :)
     S2 = view(xPc, Val(:S2), :)
     # cycle across columns of different MC-runs
@@ -188,37 +47,39 @@ function f_doubleMM!(pred, θs, xPc::CA.ComponentVector{T}) where T
         view(pred,:,j) .= r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
     end
     pred
+```
+
+Alternatively, one can extract entire parameter vectors and compute in one:
+```julia
+    S1 = view(xPc, Val(:S1), :)
+    S2 = view(xPc, Val(:S2), :)
+    # is_valid = isfinite.(S1) .&& isfinite.(S2)
+    @row_valviews r0, r1, K1, K2 = θs
+    # each parameter is a vector of length n_MC
+    pred .= r0' .+ r1' .* S1 ./ (K1' .+ S1) .* S2 ./ (K2' .+ S2)
+    pred
+```
+"""
+function f_doubleMM!(pred, θs, xPc::CA.ComponentVector{T}) where T
+    S1 = CA.getdata(view(xPc, Val(:S1), :))
+    S2 = CA.getdata(view(xPc, Val(:S2), :))
+    # cycle across columns of different MC-runs
+    for (j,θ) in enumerate(eachcol(θs))
+        # extract parameters inpendent of order and whether they are in θP,θI, or θFix
+        @unpack_val r0, r1, K1, K2 = θ # now scalar parameters
+        view(pred,:,j) .= r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
+    end
+    pred
 end    
 
-
-
-# function f_doubleMM_sites(θc_tr::CA.ComponentMatrix, xPc::CA.ComponentMatrix)
-#     # extract the parameters as vectors
-#     VT = typeof(CA.getdata(θc_tr)[:,1])   # workaround for non-type-stable Symbol-indexing
-#     (r0, r1, K1, K2) = map((:r0, :r1, :K1, :K2)) do par
-#         CA.getdata(θc_tr[:, par]) ::VT
-#     end
-#     #
-#     # extract several covariates from xP
-#     # S1 = (xPc[:S1,:])'   # transform site-last -> site-first dimension
-#     # S2 = (xPc[:S2,:])'
-#     #Main.@infiltrate_main
-
-#     ST = typeof(CA.getdata(xPc)[1:1,:])  # workaround for non-type-stable Symbol-indexing
-#     S1 = (CA.getdata(xPc[:S1,:])::ST)'   # transform site-last -> site-first dimension
-#     S2 = (CA.getdata(xPc[:S2,:])::ST)'
-#     #
-#     y = r0 .+ r1 .* S1 ./ (K1 .+ S1) .* S2 ./ (K2 .+ S2)
-#     return (CA.getdata(y)') # transform site-first -> site-last dimension
-# end
-
-# 
-function explore_synthetic_data()
-    rng = StableRNG(115)
-    prob0_ = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
-    (; xM, θP_true, θMs_true, xP,  y_true, y_o, y_unc
-    ) = gen_hybridproblem_synthetic(rng, DoubleMM.DoubleMMCase(); scenario);
-
+function f_doubleMM_pop!(pred, θs, xPc::CA.ComponentVector{T}) where T
+    S1 = view(xPc, Val(:S1), :)
+    S2 = view(xPc, Val(:S2), :)
+    # is_valid = isfinite.(S1) .&& isfinite.(S2)
+    @row_valviews r0, r1, K1, K2 = θs
+    # each parameter is a vector of length n_MC
+    pred .= r0' .+ r1' .* S1 ./ (K1' .+ S1) .* S2 ./ (K2' .+ S2)
+    pred
 end
 
 function HVI.get_hybridproblem_par_templates(
@@ -342,41 +203,10 @@ function HVI.get_hybridproblem_PBModelSpec(prob::DoubleMMCase; scenario::Val{sce
     xPvec = int_xP1(vcat(xP_S1, xP_S2))
     if (:usePopPBM ∈ scen)
         PBMPopulationAppSpec(f_doubleMM_pop!; pt.θP, pt.θM, θFix, xPvec)     
-    elseif (:useSitePBM ∈ scen)
-        PBMPopulationAppSpec(f_doubleMM!; pt.θP, pt.θM, θFix, xPvec)     
     else
-        @show scenario
-        error("implement get_hybridproblem_PBModelSpec for DoubleMMCase for other applicators")
-        n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
-        PBMPopulationApplicatorTr(f_doubleMM_sites, n_batch; pt.θP, pt.θM, θFix, xPvec)
+        PBMPopulationAppSpec(f_doubleMM!; pt.θP, pt.θM, θFix, xPvec)     
     end
 end
-
-# function(caller::DoubleMMCaller)(θP::AbstractVector, θMs::AbstractMatrix, xP)
-#     cl = caller.cl
-#     @assert size(xP, 2) == cl.n_site_batch
-#     @assert size(θMs, 1) == cl.n_site_batch
-#     # # convert vector of tuples to tuple of matricesByRows
-#     # # need to supply xP as vectorOfTuples to work with DataLoader
-#     # # k = first(keys(xP[1]))
-#     # xPM = (; zip(keys(xP[1]), map(keys(xP[1])) do k
-#     #     #stack(map(r -> r[k], xP))' 
-#     #     stack(map(r -> r[k], xP); dims = 1)
-#     # end)...)
-#     #xPM = map(transpose, xPM1)
-#     #xPc = int_xPb(CA.getdata(xP))
-#     #xPM = (S1 = xPc[:,:S1], S2 = xPc[:,:S2]) # problems with Zygote
-#     # make sure the same order of columns as in intθ
-#     # reshape big matrix into NamedTuple of drivers S1 and S2 
-#     #   for broadcasting need sites in rows
-#     #xPM = map(p -> CA.getdata(xP[p,:])', pos_xP)
-#     xPM = map(p -> CA.getdata(xP)'[:, p], cl.pos_xP)
-#     θFixd = (θP isa GPUArraysCore.AbstractGPUVector) ? cl.θFix_dev : cl.θFix
-#     θ = hcat(CA.getdata(θP[cl.isP]), CA.getdata(θMs), θFixd)
-#     pred_sites = f_doubleMM(θ, xPM; cl.intθ)'
-#     pred_global = eltype(pred_sites)[]
-#     return pred_global, pred_sites
-# end
 
 function HVI.get_hybridproblem_neg_logden_obs(::DoubleMMCase; scenario::Val{scen}) where scen
     HVI.neg_logden_indep_normal_sum
