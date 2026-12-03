@@ -240,7 +240,7 @@ import ForwardDiff
     @test v ≈ ϕqIc.ρsM
 end
 
-@testset "sample_ζsP!" begin
+@testset "sample_ζsP! Uniscaling" begin
     σt = [0.06, 0.08, 0.01]
     approxS = MeanUniScalingHVIApproximation(σt[1])
     n_MCt = 10_000
@@ -279,6 +279,7 @@ end
 end
 
 @testset "sample_ζsM!" begin
+    #---- Diagonal Approximation
     ϕqIc = intϕqI(ϕqI)
     h0_1 = h0.helpers_indiv[1]
     # test allocation
@@ -328,10 +329,12 @@ end
     @test (@allocated f_fd1(ϕqP, ϕm, rnormM1, ϕqP)) == 0
     @test (@allocated f_fd1(ϕqd, ϕm, rnormM1, ϕqd)) == 0
 
+    #--- MeanHVIApproxMatSpec
     approx2_spec = MeanHVIApproxMatSpec()
     n_MCt = 10_000
     rnormM1t = randn(n_θM, n_MCt)
-    ζsMt = similar(rnormM1t)
+    ζsMt = similar(rnormM1t) # space for sampled results
+    # prescribe uncertainty and correlation and create corresponding parameters
     logσ_ζMt = zeros(n_θM)
     μt = randn(n_θM) 
     ϕmt = repeat(μt, 1, n_MCt)
@@ -365,16 +368,18 @@ end
     #@profview_allocs loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
     @allocated loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
 
+    #---- MeanUniScalingHVIApproxSpec Matrix version
     σt = [0.06, 0.08, 0.01]
     approxS2_spec = MeanUniScalingHVIApproxSpec()
     n_MCt = 10_000
     rnormM1t = randn(n_θM, n_MCt)
-    ζsMt = similar(rnormM1t)
+    ζsMt = similar(rnormM1t) # space for sampled results
     logσ_ζMt = zeros(n_θM)
     μt = randn(n_θM) 
     scale_fac = 1.2
     ϕm_scaling = logistic(log(scale_fac))
     ϕmt = repeat(vcat(μt, ϕm_scaling), 1, n_MCt)
+    # prescribe correlation structure for testing and produce corresponding parameters
     Σct = PDMats.PDMat([1.0 0.8 0.6; 0.8 1.0 0.8; 0.6 0.8 1.0])
     Ut = cholesky(Σct).U
     ρsMt = zeros(CP.sumn(n_θM-1))
@@ -397,44 +402,6 @@ end
         ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers) == 0
     #@profview_allocs loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approxS, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S.helpers_indiv[1].sample_buffers)
     @allocated loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers)
-
-    # # Regression: sample_ζsM! must not allocate when reached through the
-    # # ForwardDiff-reconstructed ComponentArray-view path used by
-    # # grad_neg_elbo_sites (make_nelboiz_cl in elbo_site_grad.jl). The tests above
-    # # pass concrete Float64 arrays, which miss this allocation: under ForwardDiff
-    # # the arguments become Dual-element views into a flat ComponentArray, and the
-    # # sampling allocates. Reconstruct cv_ = ComponentArray(cv, ax_inputs) and take
-    # # the Val views, exactly as nelboiz_cl does. The output buffers are obtained
-    # # from DiffCache get_tmp (preallocated, so their construction is not measured)
-    # # and passed into nelboiz_alloc, mirroring compute_nelboi_z!.
-    # cv_grad = CA.ComponentArray(; ϕqIc = ϕqIc, ϕm = ϕm, θsP = h0.θsP)
-    # ax_inputs = CA.getaxes(similar(cv_grad))
-    # x0 = CA.getdata(cv_grad)
-    # chunk = ForwardDiff.Chunk(8)   # must match the DiffCache chunk below
-    # gcv = zeros(length(x0))        # preallocated gradient buffer (mirrors hwi.grads_v)
-    # hi_alloc = (;   # only the reusable buffers are hoisted out of the measured region
-    #     ζsM_dc = PAT.DiffCache(zeros(n_θM, n_MC), 8),
-    #     logσ_ζM_dc = PAT.DiffCache(zeros(n_θM), 8),
-    #     buffer_nθM_dc = PAT.DiffCache(zeros(n_θM), 8),
-    # )
-    # function nelboiz_alloc(cv, hi, rnormM1, ax_inputs, template)
-    #     cv_ = CA.ComponentArray(cv, ax_inputs)
-    #     ζsM = PAT.get_tmp(hi.ζsM_dc, template)
-    #     logσ_ζM = PAT.get_tmp(hi.logσ_ζM_dc, template)
-    #     buffer_nθM = PAT.get_tmp(hi.buffer_nθM_dc, template)
-    #     CP.sample_ζsM!(ζsM, logσ_ζM, rnormM1,
-    #         view(cv_, Val(:ϕqIc)), view(cv_, Val(:ϕm)), buffer_nθM)
-    #     sum(ζsM)
-    # end
-    # nelboi_f = x -> nelboiz_alloc(x, hi_alloc, rnormM1, ax_inputs, x)
-    # nelboi_f(x0)
-    # cfg = ForwardDiff.GradientConfig(nelboi_f, x0, chunk)
-    # gfun = x -> begin
-    #     ForwardDiff.gradient!(gcv, nelboi_f, x, cfg)
-    #     nothing
-    # end
-    # gfun(x0)
-    # @test (@allocated gfun(x0)) == 0
 end
 
 @testset "compute_nelboi_z!" begin
