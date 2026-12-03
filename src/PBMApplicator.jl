@@ -27,19 +27,21 @@ function get_PBModelApplicator(spec::PBMPopulationAppSpec,
     θFixm = convert.(FT,CA.getdata(spec.θFix)) .* is_MC
     θFixm_dc = isnothing(diffchunk) ? nothing : PAT.DiffCache(θFixm, chunk)
     # θ = vcat(vcat(θPm, θMm), θFixm)
-    PBMPopulationApplicator(spec.fθpop!, θFixm, θFixm_dc, spec.ax_θs, spec.ax_xP)        
+    i_MC1 = ones(Int, NMC)
+    PBMPopulationApplicator(spec.fθpop!, i_MC1, θFixm, θFixm_dc, spec.ax_θs, spec.ax_xP)        
 end 
 
-struct PBMPopulationApplicator{AXS, AXP, MFT, MFTD, F} <: AbstractPBMApplicator 
+struct PBMPopulationApplicator{AXS, AXP, MFT, MFTD, IT, F} <: AbstractPBMApplicator 
     fθpop!::F
+    i_MC1::IT # column indices (all 1) to view a single θP repeated across MC columns
     θFixm::MFT 
     θFixm_dc::MFTD 
     axθcomp::Val{AXS} # 3-tuple of axes of θP, θM and θFix
     ax_xP::Val{AXP}
 end
 
-# let fmap not descend into isP, because indexing with isP on cpu is faster
-@functor PBMPopulationApplicator (θFixm, rep_fac)
+# let fmap not descend into i_MC1, because indexing on cpu is faster
+@functor PBMPopulationApplicator (θFixm,)
 
 """
     PBMPopulationApplicator(fθpop!, n_MC; θP, θM, θFix, xPvec),
@@ -56,6 +58,18 @@ can be column-indexed by Symbols.
    of parameters into fixed, global, and individual.
     - `θc`: parameters: `ComponentMatrix` (n_par x n_MC) with each row a parameter vector
     - `xPc`: observations: `ComponentVector (n_obs) with observationsfor one site
+   Drivers may contain `NaN` (e.g. padded observations). `fθpop!` must then replace them
+   by a finite value before using them in differentiable expressions and afterwards
+   mask the prediction with `ifelse` in a separate statement, e.g.
+   ```julia
+   xv = ifelse.(is_valid, x, zero(eltype(x)))
+   pred .= f.(θ, xv)
+   pred .= ifelse.(is_valid, pred, zero(eltype(pred)))
+   ```
+   Multiplying by a mask, e.g. `is_valid .* f.(θ, x)`, gives correct predictions
+   but `NaN` gradients in reverse mode, because the zero adjoint is multiplied by `NaN`
+   partials. Fusing the masking `ifelse` into the expression of `f` also yielded `NaN`
+   gradients with Enzyme when parameters were row views from `@row_valviews`.
 - `n_MC`: number of parameterizations, i.e. colums in `θsM`
 - `θP`: `ComponentVector` template of global process model parameters
 - `θM`: `ComponentVector` template of individual process model parameters
@@ -72,12 +86,13 @@ function PBMPopulationApplicator(fθpop!, n_MC:: Integer;
     is_MC = ones(FT, n_MC)'
     # θPm = CA.ComponentMatrix(CA.getdata(θP) .* is_MC, (CA.getaxes(θP)[1], CA.FlatAxis()))
     # θMm = CA.ComponentMatrix(CA.getdata(θM) .* is_MC, (CA.getaxes(θM)[1], CA.FlatAxis()))
+    i_MC1 = ones(Int, n_MC)
     θFixm = convert.(FT,CA.getdata(θFix)) .* is_MC
     θFixm_dc = PAT.DiffCache(θFixm, chunk)
     # θ = vcat(vcat(θPm, θMm), θFixm)
     axθ = (CA.getaxes(θP)[1], CA.getaxes(θM)[1], CA.getaxes(θFix)[1])
     ax_xP = CA.getaxes(xPvec)[1]
-    PBMPopulationApplicator(fθpop!, θFixm, θFixm_dc, Val(axθ), Val(ax_xP))        
+    PBMPopulationApplicator(fθpop!, i_MC1, θFixm, θFixm_dc, Val(axθ), Val(ax_xP))        
 end
 
 get_axis_θP(::Union{PBMPopulationApplicator{AX},PBMPopulationAppSpec{AX}}) where AX = AX[1]
@@ -95,7 +110,8 @@ function get_PBModelApplicator(app::PBMPopulationApplicator{AXS, AXP};
         0
     end
     θFixm_dc = PAT.DiffCache(θFixm, chunk)
-    PBMPopulationApplicator(app.fθpop!, θFixm, θFixm_dc, Val(AXS), Val(AXP))        
+    i_MC1 = ones(Int, NMC)
+    PBMPopulationApplicator(app.fθpop!, i_MC1, θFixm, θFixm_dc, Val(AXS), Val(AXP))        
 end
 
 # single site (xP Vector), several MC (P and Ms Matrix)
@@ -108,7 +124,7 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     #     AXC, CA.FlatAxis())
     θFixm_dual = if eltype(θsP) <: ForwardDiff.Dual
         copyto!(PAT.get_tmp(app.θFixm_dc, CA.getdata(θsP)), app.θFixm)
-    # elseif eltype(θsP) Plan != eltype(app.θFixm)
+    # elseif eltype(θsP) != eltype(app.θFixm)
     #     # e.g. Float64 parameters from samplers that do not support Float32
     #     eltype(θsP).(app.θFixm) # !allocates
     else
@@ -125,34 +141,26 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     #app.fθpop!(pred, θc, xP)  
     pred
 end
+function apply_model(app::PBMPopulationApplicator, 
+    θsP::Union{AbstractVector, AbstractMatrix}, θsM::AbstractMatrix, xPvec::AbstractVector)
+    n_MC = size(θsM, 2)
+    n_obs = get_n_obs(xPvec)
+    pred = Matrix{eltype(θsM)}(undef, n_obs, n_MC)
+    apply_model!(pred, app, θsP, θsM, xPvec)
+end
+
 
 # given just a single θP
 function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
     θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}
-    # TODO preallocate
-    n_MC = size(θsM,2)
-    θsP = (θP .* ones(n_MC)')
+    # view θP repeated across MC columns: no copy, so Dual eltypes and Enzyme shadows 
+    # pass through, and columns are summed in the gradient.
+    # Columns alias θP: fθpop! must not mutate its parameters.
+    θsP = view(reshape(CA.getdata(θP), :, 1), :, app.i_MC1)
     apply_model!(pred, app, θsP, θsM, xP)
 end
 
 
-# single site, single MC
-#    causes allocations, better preallocate Matrix(n,1) 
-# function apply_model!(pred::AbstractVector, app::PBMPopulationApplicator{AXS,AXP}, θP::AbstractVector, θM::AbstractVector, xP::AbstractVector) where {AXS,AXP}
-#     local θc, xPc, θFixm_dual
-#     θFixm_dual = if eltype(θP) <: ForwardDiff.Dual
-#         copyto!(PAT.get_tmp(app.θFixm_dc, CA.getdata(θP)), app.θFixm)
-#     else
-#         app.θFixm
-#     end
-#     pred_mat = Base.ReshapedArray(pred, (length(pred), 1), ())
-#     θP_mat = Base.ReshapedArray(pred, (length(θP), 1), ())
-#     θM_mat = Base.ReshapedArray(pred, (length(θM), 1), ())
-#     θc = VcatCAs(AXS, θP_mat, θM_mat, θFixm_dual)
-#     xPc = CA.ComponentVector(CA.getdata(xP), AXP)
-#     app.fθpop!(pred_mat, θc, xPc)  
-#     pred
-# end
 
 # several site (xP Matrix), several MC
 function apply_model(app::PBMPopulationApplicator,θP::AbstractMatrix{FT}, θMs_tr::AbstractArray{FT,3},y, xP::AbstractMatrix) where FT
