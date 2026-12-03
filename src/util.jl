@@ -510,3 +510,13 @@ Only for small tuples because it compiles a method for each tail-subset.
 @inline concat_ntuples_(ts::Tuple) = (;concat_ntuples_(Base.tail(ts))..., ts[1]...)
 
 #concat_ntuples(ts::Tuple) = (; ts[1]..., Base.tail(ts)...)
+
+
+function fit_narrow_normal(θi, prior, θmean_quant)
+    p_lower, p_upper = cdf(prior, θi) .+ (-θmean_quant, +θmean_quant)
+    p_lower = max(1e-3, p_lower)
+    p_upper = min(1 - 1e-3, p_upper)
+    q_lower, q_upper = quantile.(prior, (p_lower, p_upper))
+    d = fit(Normal, @qp_l(q_lower), @qp_u(q_upper))
+end
+

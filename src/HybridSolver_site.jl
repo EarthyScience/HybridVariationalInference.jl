@@ -1,3 +1,5 @@
+abstract type AbstractHybridSolver end
+
 """
 A Solver that solves for the mode of hybrid variational inference problem
 ([`AbstractHybridProblem`](@ref)).

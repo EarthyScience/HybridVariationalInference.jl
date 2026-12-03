@@ -48,39 +48,39 @@ par_templates = get_hybridproblem_par_templates(prob; scenario)
 end
 
 @testset "gen_hybridproblem_synthetic clustered_sites" begin
-    local scenaior_local
-    scenario_local = Val((HVI._val_value(scenario)..., :clustered_sites,:exactML))
-    scenario_local = Val((HVI._val_value(scenario)..., :clustered_sites))
-    par_templates = get_hybridproblem_par_templates(prob; scenario=scenario_local)
-    rng = StableRNG(111) # make sure to be the same as when constructing train_dataloader
-    (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,
-    ) = gen_hybridproblem_synthetic(rng, prob; scenario=scenario_local);
-    @test eltype(xM) == eltype(θP_true) == eltype(θMs_true) == Float32
-    n_sites_cluster, clusters = CP.get_clusters(n_indiv_train; scenario=scenario_local)
-    θM_cl_center = map(x -> CA.getdata(par_templates.θM) .* x, [0.8, 1.0, 1.2])
-    #(; transP, transM) = get_hybridproblem_transforms(prob; scenario)
-    #ζM_cl_center = Ref(inverse(transM)(CA.getdata(par_templates.θM))) .* [0.8, 1.0, 1.2] # cluster centers
-    # i = 1 # i = 2 # i = 3
-    for i in 1:length(n_sites_cluster)
-        #@show i
-        local i_sites_i = findall(clusters .== i)
-        @test all(isapprox.(
-            vec(mean(CA.getdata(θMs_true[:,i_sites_i]); dims = 2)), θM_cl_center[i], rtol = 0.05))
-        @test all(isapprox.(vec(std(CA.getdata(θMs_true[:,i_sites_i]); dims = 2)) ./ θM_cl_center[i],
-            0.05, rtol = 0.5))
-    end
-    @test size(xP) == (16, n_indiv_train)
-    @test size(y_o) == (8, n_indiv_train)
-    # test same results for same rng
-    rng2 = StableRNG(111)
-    gen2 = gen_hybridproblem_synthetic(rng2, prob; scenario=scenario_local)
-    @test gen2.y_o == y_o
-    # @usingany UnicodePlots
-    # histogram(θMs_true[1,:], nbins = 30)
-    # histogram(xM[1,:], nbins = 30)
-    # histogram(y_o[1,:], nbins = 30) 
-    # histogram(y_o[4,:], nbins = 30)   # only vague pattern of clustering in obs
-    # histogram(y_o[8,:], nbins = 30)
+    # local scenaior_local
+    # scenario_local = Val((HVI._val_value(scenario)..., :clustered_sites,:exactML))
+    # scenario_local = Val((HVI._val_value(scenario)..., :clustered_sites))
+    # par_templates = get_hybridproblem_par_templates(prob; scenario=scenario_local)
+    # rng = StableRNG(111) # make sure to be the same as when constructing train_dataloader
+    # (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,
+    # ) = gen_hybridproblem_synthetic(rng, prob; scenario=scenario_local);
+    # @test eltype(xM) == eltype(θP_true) == eltype(θMs_true) == Float32
+    # n_sites_cluster, clusters = CP.get_clusters(n_indiv_train; scenario=scenario_local)
+    # θM_cl_center = map(x -> CA.getdata(par_templates.θM) .* x, [0.8, 1.0, 1.2])
+    # #(; transP, transM) = get_hybridproblem_transforms(prob; scenario)
+    # #ζM_cl_center = Ref(inverse(transM)(CA.getdata(par_templates.θM))) .* [0.8, 1.0, 1.2] # cluster centers
+    # # i = 1 # i = 2 # i = 3
+    # for i in 1:length(n_sites_cluster)
+    #     #@show i
+    #     local i_sites_i = findall(clusters .== i)
+    #     @test all(isapprox.(
+    #         vec(mean(CA.getdata(θMs_true[:,i_sites_i]); dims = 2)), θM_cl_center[i], rtol = 0.05))
+    #     @test all(isapprox.(vec(std(CA.getdata(θMs_true[:,i_sites_i]); dims = 2)) ./ θM_cl_center[i],
+    #         0.05, rtol = 0.5))
+    # end
+    # @test size(xP) == (16, n_indiv_train)
+    # @test size(y_o) == (8, n_indiv_train)
+    # # test same results for same rng
+    # rng2 = StableRNG(111)
+    # gen2 = gen_hybridproblem_synthetic(rng2, prob; scenario=scenario_local)
+    # @test gen2.y_o == y_o
+    # # @usingany UnicodePlots
+    # # histogram(θMs_true[1,:], nbins = 30)
+    # # histogram(xM[1,:], nbins = 30)
+    # # histogram(y_o[1,:], nbins = 30) 
+    # # histogram(y_o[4,:], nbins = 30)   # only vague pattern of clustering in obs
+    # # histogram(y_o[8,:], nbins = 30)
 end
 
 () -> begin

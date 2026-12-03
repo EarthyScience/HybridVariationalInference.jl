@@ -99,10 +99,10 @@ export NullModelApplicator, MagnitudeModelApplicator, NormalScalingModelApplicat
 export RangeScalingModelApplicator
 include("ModelApplicator.jl")
 
-export AbstractPBMApplicator, NullPBMApplicator, PBMSiteApplicator, PBMPopulationApplicatorTr
-export DirectPBMApplicator, PBMPopulationGlobalApplicator, PBMPopulationApplicator
+export AbstractPBMApplicator, NullPBMApplicator
+export PBMPopulationApplicator
 export AbstractPBMApplicatorSpec, PBMPopulationAppSpec, get_PBModelApplicator
-include("PBMApplicatorTr.jl")
+export apply_model!, apply_model
 include("PBMApplicator.jl")
 
 # export AbstractGPUDataHandler, NullGPUDataHandler, get_default_GPUHandler
@@ -139,10 +139,6 @@ export HybridProblem
 export get_quantile_transformed
 include("HybridProblem.jl")
 
-export gf, get_loss_gf, predict_point_hvi
-#export map_f_each_site
-include("gf.jl")
-
 export compute_correlated_covars, scale_centered_at
 include("gencovar.jl")
 
@@ -152,8 +148,8 @@ include("util_opt.jl")
 export cpu_ca, apply_preserve_axes, as_data_frame
 include("util_ca.jl")
 
-export ones_similar_x
-include("util_gpu.jl")
+# export ones_similar_x
+# include("util_gpu.jl")
 
 export neg_logden_indep_normal, neg_logden_indep_normal_sum, entropy_MvNormal
 include("logden_normal.jl")
@@ -167,11 +163,9 @@ export get_hybridproblem_correlation_Ms, get_hybridproblem_cholesky_correlation_
 export get_marginal_std
 export NegLogDensity, NegElbo, NegElboFixϕgμI
 export prepare_elbo_helpers
-include("elbo_dev.jl")
 include("elbo_sepvec.jl")
 include("elbo_scaling.jl")
 include("elbo.jl")
-include("elbo2.jl")
 
 include("elbo_site.jl")
 include("elbo_site_grad.jl")
@@ -184,9 +178,6 @@ include("fit_ranef_site.jl")
 
 export init_hybrid_params, init_hybrid_ϕunc
 include("init_hybrid_params.jl")
-
-export AbstractHybridSolver, HybridPointSolver, HybridPosteriorSolver
-include("HybridSolver.jl")
 
 export HybridSolverSite
 include("HybridSolver_site.jl")

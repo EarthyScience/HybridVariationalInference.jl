@@ -1,3 +1,73 @@
+"""
+Abstraction of applying a process-based model with 
+global parameters, `θP`, site-specific parameters, `θMs` (sites in columns), 
+and site-specific model drivers, `xP` (sites in columns),
+It returns a matrix of predictions sites in columns.    
+
+Specific implementations need to provide function `apply_model(app, θsP, θsM, xP)`.
+where
+- `θsP` and `θsM` `(n_par x n_MC)`. 
+- Result is a tuple with two entries, .
+  The first entry are observations of shape `(n_obs x n_site_pred x n_MC)`
+  The second entry are additional results of shape `(n_add x n_site_pred x n_MC)`
+  that are passed to the penalty function.
+
+Provided are implementations
+- `PBMPopulationApplicator`: based on a function that computes predictions for a single site 
+  for multiple parameter sets.
+- `NullPBMApplicator`: returning its input `θsM` for testing
+"""
+abstract type AbstractPBMApplicator end
+abstract type AbstractPBMApplicatorSpec end
+
+function apply_model! end  
+
+function apply_model(app::AbstractPBMApplicator, 
+    θsP::Union{AbstractVector, AbstractMatrix}, θsM::AbstractMatrix, xPvec::AbstractVector)
+    n_MC = size(θsM, 2)
+    n_obs = get_n_obs(xPvec)
+    pred = Matrix{eltype(θsM)}(undef, n_obs, n_MC)
+    apply_model!(pred, app, θsP, θsM, xPvec)
+end
+@inline function get_n_obs(xP::CA.ComponentVector)
+    #isempty(keys(xP)) ? length(xP) : length(xP[Val(keys(xP)[1])])
+    isempty(keys(xP)) ? length(xP) : length(xP[keys(xP)[1]])
+end
+
+"""
+With xP being a Matrix predict for forach column, using the ith column of θsM
+"""
+function apply_model(app::AbstractPBMApplicator, 
+    θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractMatrix)
+    n_indiv = size(xP, 2)
+    @assert size(θsM,2) == n_indiv
+    n_obs = get_n_obs(xP[:,1])
+    pred = Matrix{eltype(θsM)}(undef, n_obs, n_indiv)
+    θsP = reshape(θP,:,1)
+    # MAYBE parallelize using SharedArrays
+    foreach(eachcol(xP), 1:n_indiv) do xPvec, i
+        apply_model!(@view(pred[:,i:i]), app, θsP, @view(θsM[:,i:i]), xPvec)
+    end
+    pred
+end
+
+
+function (app::AbstractPBMApplicator)(θsP::AbstractArray, θsM::AbstractArray, xP::AbstractArray) 
+    apply_model(app, θsP, θsM, xP)
+end
+
+"""
+    NullPBMApplicator()
+
+Process-Base-Model applicator that returns its θMs inputs. Used for testing.
+"""
+struct NullPBMApplicator <: AbstractPBMApplicator end
+
+function apply_model!(pred::AbstractMatrix, app::NullPBMApplicator, θsP::AbstractVector, θsM::AbstractMatrix, xP)
+    pred .= θsM
+end
+
+
 struct PBMPopulationAppSpec{AXS,AXP, TF,F} <: AbstractPBMApplicatorSpec
     fθpop!::F
     θFix::TF
@@ -141,15 +211,6 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     #app.fθpop!(pred, θc, xP)  
     pred
 end
-function apply_model(app::PBMPopulationApplicator, 
-    θsP::Union{AbstractVector, AbstractMatrix}, θsM::AbstractMatrix, xPvec::AbstractVector)
-    n_MC = size(θsM, 2)
-    n_obs = get_n_obs(xPvec)
-    pred = Matrix{eltype(θsM)}(undef, n_obs, n_MC)
-    apply_model!(pred, app, θsP, θsM, xPvec)
-end
-
-
 # given just a single θP
 function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
     θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}
@@ -162,37 +223,4 @@ end
 
 
 
-# several site (xP Matrix), several MC
-function apply_model(app::PBMPopulationApplicator,θP::AbstractMatrix{FT}, θMs_tr::AbstractArray{FT,3},y, xP::AbstractMatrix) where FT
-    local n_obs, n_site, n_par, n_MC, pred
-    n_obs = get_n_obs(xP[:,1])
-    n_site, n_par, n_MC = size(θMs_tr)
-    # @assert n_MC = size(θP,2)
-    pred = zeros(FT, n_obs, n_site, n_MC)
-    for i_site in 1:n_site
-        HVI.apply_model!(pred[:,i_site,:], app, θP, θMs_tr[i_site,:,:], xP[:,i_site])
-    end
-    (pred, nothing)
-end
-# several site, single MC
-function apply_model(app::PBMPopulationApplicator{AX,AXX}, θP::AbstractVector{FT}, 
-    θMs_tr::AbstractMatrix, xP::AbstractMatrix) where {FT,AX,AXX}
-    # for a single MC-run
-    local n_obs, n_site, pred, θsP, θsM
-    n_obs = get_n_obs(CA.ComponentVector(xP[:,1], AXX))
-    n_site, n_θM = size(θMs_tr)
-    θsP = reshape(θP, length(θP), 1) # make a 1-column matrix
-    pred = zeros(FT, n_obs, n_site, 1)
-    # i_site = 1
-    for i_site in 1:n_site
-        θsM = reshape(view(θMs_tr,i_site,:), n_θM, 1)
-        apply_model!(view(pred,:,i_site,:), app, θsP, θsM, xP[:,i_site])
-    end
-    (pred[:,:,1], nothing)
-end
-
-@inline function get_n_obs(xP::CA.ComponentVector)
-    #isempty(keys(xP)) ? length(xP) : length(xP[Val(keys(xP)[1])])
-    isempty(keys(xP)) ? length(xP) : length(xP[keys(xP)[1]])
-end
 

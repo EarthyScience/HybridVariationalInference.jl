@@ -563,8 +563,9 @@ end
 
 #ζi = first(eachrow(Array(chain)))
 pbm_spec = get_hybridproblem_PBModelSpec(probc; scenario)
-f = TODO
-f_allsites = create_nsite_applicator(f, n_site)
+error("adapt to new Applicator for single sites but multiple MC")
+# f = TODO
+# f_allsites = create_nsite_applicator(f, n_site)
 #ζs = mapreduce(ζi -> transposeMs(ζi, intm_PMs_gen, true), hcat, eachrow(Array(chain)));
 ζsP = Array(chain)[:,1:n_θP]'
 ζsMs = reshape(Array(chain)[:,(n_θP+1) : end], n_sample_NUTS, n_site, n_θM)

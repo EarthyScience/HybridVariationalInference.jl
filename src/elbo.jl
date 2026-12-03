@@ -1046,7 +1046,7 @@ function get_hybridproblem_cholesky_correlation_Ms(
 end
 
 function get_cholesky_correlation_Ms(
-    ::Union{MeanHVIApproximation,MeanHVIApproximationMat,MeanScalingHVIApproximation,MeanUniScalingHVIApproximation,MeanUniScalingHVIApproxSpec},
+    ::Union{MeanHVIApproximation,MeanHVIApproximationMat,MeanScalingHVIApproximation,MeanUniScalingHVIApproximation,MeanUniScalingHVIApproxSpec,MeanHVIApproxMatSpec},
     ϕqI::CA.ComponentVector, cor_ends_M, ϕm::AbstractMatrix=Matrix{eltype(ϕqI)}[],)
     # correlations only depend on globally optimized parameters ϕq.ρsM
     ρsM = ϕqI[Val(:ρsM)]

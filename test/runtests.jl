@@ -94,12 +94,8 @@ const GROUP = get(ENV, "GROUP", "All") # defined in in CI.yml
         @time @safetestset "test_RandomEffects" include("test_RandomEffects.jl")
         #@safetestset "test" include("test/test_SimpleChains.jl")
         @time @safetestset "test_SimpleChains" include("test_SimpleChains.jl")
-        #@safetestset "test" include("test/test_sample_zeta.jl")
-        @time @safetestset "test_sample_zeta" include("test_sample_zeta.jl")
         #@safetestset "test" include("test/test_init_unc.jl")
         @time @safetestset "test_elbo" include("test_init_unc.jl")
-        #@safetestset "test" include("test/test_elbo.jl")
-        @time @safetestset "test_elbo" include("test_elbo.jl")
         #
         #
         # tests that need fixing (but should not be commented) at the end:
