@@ -210,11 +210,11 @@ import ForwardDiff
     σt = [0.06, 0.08, 0.01]
     coef_logσ_ζMs = zeros(length(σt),2)
     coef_logσ_ζMs[:,1] .= log.(σt)
-    ϕqIct = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ρsMt)
-    intϕqIt = get_concrete(ComponentArrayInterpreter(ϕqIct))
-    approxM = get_HVIApproximation(approxM_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIct)
-    h0M = CP.prepare_elbo_helpers(approxM_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP0, n_M, cor_ends, n_obs);
-    h2M = CP.prepare_elbo_helpers(approxM_spec, ϕg2, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP2, n_M, cor_ends, n_obs);
+    ϕqIcM = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ρsMt)
+    intϕqIM = get_concrete(ComponentArrayInterpreter(ϕqIcM))
+    approxM = get_HVIApproximation(approxM_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIcM)
+    h0M = CP.prepare_elbo_helpers(approxM_spec, ϕgM, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP0, n_M = n_θM, cor_ends, n_obs);
+    h2M = CP.prepare_elbo_helpers(approxM_spec, ϕg2M, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP = n_covP2, n_M = n_θM, cor_ends, n_obs);
     randn!(h0M.θsP) # for testing should initialized to finite values
     randn!(h2M.θsP) # for testing should initialized to finite values
     #
@@ -342,11 +342,11 @@ end
     σt = [0.06, 0.08, 0.01]
     coef_logσ_ζMs = zeros(length(σt),2)
     coef_logσ_ζMs[:,1] .= log.(σt)
-    ϕqIct = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ρsMt)
-    approx2 = get_HVIApproximation(approx2_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIct)
+    ϕqIcM = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ρsMt)
+    approx2 = get_HVIApproximation(approx2_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIcM)
     h2M = CP.prepare_elbo_helpers(approx2_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC = n_MCt, 
         n_cov, n_covP = n_covP0, n_M, cor_ends, use_diff_cache=Val(false), n_obs)
-    CP.sample_ζsM!(ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
+    CP.sample_ζsM!(ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
     @test vec(mean(ζsMt, dims=2)) ≈ μt atol=0.01
     @test cor(ζsMt[1,:], ζsMt[2,:]) ≈ Σct[1,2] atol=0.02
     @test cor(ζsMt[1,:], ζsMt[3,:]) ≈ Σct[1,3] atol=0.02
@@ -356,14 +356,14 @@ end
     @test std(ζsMt[3,:]) ≈ σt[3] atol=0.01  
     @test ((ζsM, logσ_ζM, approx, rnormM1, ϕqIc, ϕm, cor_endsM, sample_buffers) -> 
         @allocated CP.sample_ζsM!(ζsM, logσ_ζM, approx, rnormM1, ϕqIc, ϕm, cor_endsM, sample_buffers))(
-        ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers) == 0
+        ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers) == 0
     function loop_samplesample_ζsM(n, ζsM, logσ_ζM, approx, rnormM1, ϕqIc, ϕm, cor_endsM, sample_buffers) 
         for i in 1:n
             CP.sample_ζsM!(ζsM, logσ_ζM, approx, rnormM1, ϕqIc, ϕm, cor_endsM, sample_buffers)
         end
     end
-    #@profview_allocs loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
-    @allocated loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
+    #@profview_allocs loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
+    @allocated loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approx2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2M.helpers_indiv[1].sample_buffers)
 
     σt = [0.06, 0.08, 0.01]
     approxS2_spec = MeanUniScalingHVIApproxSpec()
@@ -380,13 +380,13 @@ end
     ρsMt = zeros(CP.sumn(n_θM-1))
     CP._setρ_unscaled!(ρsMt, Ut)
     σt_scaled = σt .* scale_fac
-    ϕqIct = CA.ComponentVector(logσ_ζI_base = log.(σt[1]), logσ_ζI_offsets=(log.(σt[2:end]) .- log(σt[1])), ρsM=ρsMt)
-    approxS2 = get_HVIApproximation(approxS2_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIct)
+    ϕqIcM = CA.ComponentVector(logσ_ζI_base = log.(σt[1]), logσ_ζI_offsets=(log.(σt[2:end]) .- log(σt[1])), ρsM=ρsMt)
+    approxS2 = get_HVIApproximation(approxS2_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIcM)
     #MeanUniScalingHVIApproximation(log(σt[1]))
     local h2S2
     h2S2 = CP.prepare_elbo_helpers(approxS2_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC = n_MCt, 
         n_cov, n_covP = n_covP0, n_M, cor_ends, n_obs, use_diff_cache=Val(false))
-    CP.sample_ζsM!(ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers)
+    CP.sample_ζsM!(ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers)
     @test vec(mean(ζsMt, dims=2)) ≈ μt atol=0.01
     @test cor(ζsMt[1,:], ζsMt[2,:]) ≈ Σct[1,2] atol=0.02
     @test cor(ζsMt[1,:], ζsMt[3,:]) ≈ Σct[1,3] atol=0.02
@@ -394,9 +394,9 @@ end
     @test std(ζsMt; dims=2) ≈ σt_scaled atol=0.01
     @test ((ζsM, logσ_ζM, approx, rnormM1, ϕqIc, ϕm, cor_endsM, sample_buffers) -> 
         @allocated CP.sample_ζsM!(ζsM, logσ_ζM, approx, rnormM1, ϕqIc, ϕm, cor_endsM, sample_buffers))(
-        ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers) == 0
-    #@profview_allocs loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approxS, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2S.helpers_indiv[1].sample_buffers)
-    @allocated loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIct, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers)
+        ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers) == 0
+    #@profview_allocs loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approxS, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S.helpers_indiv[1].sample_buffers)
+    @allocated loop_samplesample_ζsM(1000, ζsMt, logσ_ζMt, approxS2, rnormM1t, ϕqIcM, ϕmt, cor_ends.M, h2S2.helpers_indiv[1].sample_buffers)
 
     # # Regression: sample_ζsM! must not allocate when reached through the
     # # ForwardDiff-reconstructed ComponentArray-view path used by
@@ -830,10 +830,10 @@ function grad_neg_elbo_sites_enzymeM() # differentiate entire neg_elbo_sites by 
     #    
     indiv_args = indiv_args1
 
-    ϕ = (;ϕg=ϕgvM, ϕqP, ϕqI = CA.getdata(ϕqIct))
+    ϕ = (;ϕg=ϕgvM, ϕqP, ϕqI = CA.getdata(ϕqIcM))
     dϕ = map(zero, ϕ)
     sample_args = (;
-        approx = approxM, g=gM, is_testmode = false, pbm_covar_indices = nothing, intϕqP, intϕqI=intϕqIt, cor_ends, 
+        approx = approxM, g=gM, is_testmode = false, pbm_covar_indices = nothing, intϕqP, intϕqI=intϕqIM, cor_ends, 
         transP, transM, n_indiv_train = n_indiv_batch)
     #
     rng1 = StableRNG(1234)
@@ -881,11 +881,11 @@ function grad_neg_elbo_sites_enzymeM() # differentiate entire neg_elbo_sites by 
         use_diff_cache = Val(false))
     dh2p = Enzyme.make_zero(h2p)
     indiv_args = indiv_args1
-    ϕ2 = (;ϕg=ϕg2v, ϕqP, ϕqI = CA.getdata(ϕqIct))
+    ϕ2 = (;ϕg=ϕg2v, ϕqP, ϕqI = CA.getdata(ϕqIcM))
     dϕ2 = map(zero, ϕ2)
     sample_args2 = (;
         approx=approxM, g=g2M, is_testmode = false, pbm_covar_indices = pbm_covar_indices2, 
-        intϕqP, intϕqI = intϕqIt, cor_ends, 
+        intϕqP, intϕqI = intϕqIM, cor_ends, 
         transP, transM, n_indiv_train = n_indiv_batch)
     #
     rng1 = StableRNG(1234)
@@ -1128,7 +1128,33 @@ end
     @test all(grad_point.ϕqI.logσ_ζM .== zero(eltype(grad_point.ϕqI)))
     @test all(grad_point.ϕqI.ρsM .== zero(eltype(grad_point.ϕqI)))
 
-    #---------------- approxM with non-empty h.sample_buffers and scaling
+    #---------------- approxM with non-empty h.sample_buffers and MenaScaling
+    ϕ2M = (;ϕ2..., ϕqI=CA.getdata(ϕqIcM))
+    sample_args2M = (;sample_args2..., approx=approxM, g=g2M, intϕqI=intϕqIM)
+    nljoint_args_fix2M = (; nljoint_args_fix..., f! = pbm_col)
+    rng1 = StableRNG(1234)
+    CP.randnPM!(rng1, rnormPM)
+    randn!(rng1, ϕ2M.ϕg)
+    randn!(rng1, indiv_args.xM)
+    @assert size(h2M.ζsP) == size(rnormPM.P)
+    primal2M = CP.neg_elbo_sites!(h2M, CP.NegElbo(), ϕ2M, rnormPM, sample_args2M, indiv_args, nljoint_args_fix2M)
+    grad0, gradh2M = CP.grad_neg_elbo_sites(
+        h2M, (;), CP.NegElbo(), ϕ2M, rnormPM, sample_args2M, indiv_args, nljoint_args_fix2M; n_MC_val, 
+        executor = distributedEx,
+    )   
+    if isfile("intermediate/test_enzymeM_dphi2.jld2")
+        primal2_enz, dϕg2_enz, dϕqP2_enz, dϕqI2_enz = JLD2.load(
+            "intermediate/test_enzymeM_dphi2.jld2", 
+            "primal2_enz", "dϕg2_enz", "dϕqP2_enz", "dϕqI2_enz");
+        @test primal2_enz ≈ primal2M[1]
+        @test dϕg2_enz ≈ grad0.ϕg
+        @test dϕqI2_enz ≈ grad0.ϕqI atol=0.01
+        @test dϕqP2_enz ≈ grad0.ϕqP atol=0.01
+        #hcat(dϕqP2_enz, grad0.dϕqP)
+        #hcat(dϕqI2S_enz, grad0.dϕqI)
+    end
+
+    #---------------- approxS with non-empty h.sample_buffers and scaling
     # and using eachcol in PBM function
     ϕ2S = (;ϕ2..., ϕqI=CA.getdata(ϕqIcS))
     sample_args2S = (;sample_args2..., approx=approxS, intϕqI=intϕqIS)
