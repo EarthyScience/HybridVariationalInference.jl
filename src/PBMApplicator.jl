@@ -98,21 +98,9 @@ function get_PBModelApplicator(app::PBMPopulationApplicator{AXS, AXP};
     PBMPopulationApplicator(app.fθpop!, θFixm, θFixm_dc, Val(AXS), Val(AXP))        
 end
 
-# single site, severl MC
+# single site (xP Vector), several MC (P and Ms Matrix)
 function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
     θsP::AbstractMatrix, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}
-    # function tmpf(θsP, θsM, app) 
-    #     @allocated Vcat(CA.getdata(θsP), CA.getdata(θsM), CA.getdata(app.θFixm))
-    # end
-    # function tmpf2(θsP, θsM, app) 
-    #     @allocated vcat(CA.getdata(θsP), CA.getdata(θsM), CA.getdata(app.θFixm))
-    # end
-    # Main.@infiltrate_main
-    # tmpf(θsP, θsM, app)
-    # tmpf2(θsP, θsM, app)
-    #
-    # local data_view = Vcat(CA.getdata(θsP), CA.getdata(θsM), CA.getdata(app.θFixm))  # lazy, no copy!
-    # local θc = CA.ComponentArray(data_view, app.axθ)
     local θc, xPc, θFixm_dual
     # Symbol access into Vcat allocates in Gradient, roll own VcatCAs
     # θc = CA.ComponentMatrix(
@@ -120,7 +108,7 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     #     AXC, CA.FlatAxis())
     θFixm_dual = if eltype(θsP) <: ForwardDiff.Dual
         copyto!(PAT.get_tmp(app.θFixm_dc, CA.getdata(θsP)), app.θFixm)
-    # elseif eltype(θsP) != eltype(app.θFixm)
+    # elseif eltype(θsP) Plan != eltype(app.θFixm)
     #     # e.g. Float64 parameters from samplers that do not support Float32
     #     eltype(θsP).(app.θFixm) # !allocates
     else
@@ -137,6 +125,16 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
     #app.fθpop!(pred, θc, xP)  
     pred
 end
+
+# given just a single θP
+function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
+    θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}
+    # TODO preallocate
+    n_MC = size(θsM,2)
+    θsP = (θP .* ones(n_MC)')
+    apply_model!(pred, app, θsP, θsM, xP)
+end
+
 
 # single site, single MC
 #    causes allocations, better preallocate Matrix(n,1) 
@@ -156,8 +154,8 @@ end
 #     pred
 # end
 
-# several site, several MC
-function apply_model(app::PBMPopulationApplicator,θP::AbstractMatrix{FT}, θMs_tr::AbstractArray, xP::AbstractMatrix) where FT
+# several site (xP Matrix), several MC
+function apply_model(app::PBMPopulationApplicator,θP::AbstractMatrix{FT}, θMs_tr::AbstractArray{FT,3},y, xP::AbstractMatrix) where FT
     local n_obs, n_site, n_par, n_MC, pred
     n_obs = get_n_obs(xP[:,1])
     n_site, n_par, n_MC = size(θMs_tr)
