@@ -106,7 +106,7 @@ function grad_neg_elbo_sites(
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
     g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode) 
-    @assert all(isfinite.(ϕms_buf))
+    @assert all(isfinite, ϕms_buf)
     ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     #
     # parallel ForwardDiffGradient through forwarddiff_grad_nelboi_z!
@@ -192,7 +192,7 @@ function grad_neg_elbo_sites(
             )
     end
     # need same names as in ϕ for Optimizer
-    if !all(isfinite.(gradh.dϕg)) || !all(isfinite.(gradh.dϕqPc)) || !all(isfinite.(gradh.dϕqIc)) 
+    if !all(isfinite, gradh.dϕg) || !all(isfinite, gradh.dϕqPc) || !all(isfinite, gradh.dϕqIc) 
         neg_elbo_sites!(h, loss_mode, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
         @show ∂elbo_∂θP
         @show ∂elbo_∂ϕqm[:,1:3]

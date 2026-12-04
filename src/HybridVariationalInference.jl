@@ -60,6 +60,7 @@ include("OneBasedVectorWithZero.jl")
 export cat_namedtuple_lastdim, index_at_dim, eachlastdim, zip_eachlastdims
 export with_channel_element
 export concat_tuples
+export get_quantile_transformed
 include("util.jl")
 
 export WeightedDataLoader
@@ -136,7 +137,6 @@ export AbstractHybridProblem, AbstractPenaltyComputer, CustomPenaltyComputer,
 include("AbstractHybridProblem.jl")
 
 export HybridProblem
-export get_quantile_transformed
 include("HybridProblem.jl")
 
 export compute_correlated_covars, scale_centered_at

@@ -223,7 +223,7 @@ function apply_model(app::NormalScalingModelApplicator, x, ϕ; kwargs...)
     else
         ans_scaled = norminvcdf.(app.μ, app.σ, y_perc) 
     end
-    # if !all(isfinite.(ans))
+    # if !all(isfinite, ans)
     #     @info "NormalScalingModelApplicator.apply_model: encountered non-finite results"
     #     #@show ans, y_perc, app.μ, app.σ
     #     #@show app.app, x, ϕ

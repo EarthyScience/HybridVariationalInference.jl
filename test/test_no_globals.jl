@@ -34,12 +34,13 @@ function test_no_globals(scenario::Val{scen})  where scen
         is_omit_priors = Val(:f_on_gpu ∈ scen), # prior computation does not work on gpu
         scenario,
     );
-    @test all(isfinite.(ϕ))
+    @test all(isfinite, ϕ)
     (;y_pred, θMs_tr, θP) = predict_point_hvi(rng, probo; scenario);
     _,_,y_obs,_ = get_hybridproblem_train_dataloader(prob; scenario).data
     @test size(y_pred) == size(y_obs)
     y_predc = cdev(y_pred)
-    @test all(isfinite.(y_predc[isfinite.(y_obs)]))    
+    # MAYBE remove allocation with isfinite.(y_obs)
+    @test all(isfinite, y_predc[isfinite.(y_obs)])
     #
     # takes long, only activate on suspicious
     #() -> begin
@@ -51,13 +52,14 @@ function test_no_globals(scenario::Val{scen})  where scen
             epochs_callback = 0, # no progress output
             scenario,
         );    
-        @test all(isfinite.(CP.get_hybridproblem_θP(probo)))
+        @test all(isfinite, CP.get_hybridproblem_θP(probo))
         n_sample_pred = 12
         (; y, θsP, θsMs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred);
         @test size(y) == (size(y_pred)..., n_sample_pred)
         yc = cdev(y)
         _ = map(eachslice(yc; dims = 3)) do ycs
-            @test all(isfinite.(ycs[isfinite.(y_obs)]))    
+            # MAYBE remove allocation with isfinite.(y_obs)
+            @test all(isfinite, ycs[isfinite.(y_obs)])
         end
     #end
 end

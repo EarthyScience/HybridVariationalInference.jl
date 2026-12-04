@@ -38,7 +38,7 @@ function ChainRulesCore.rrule(::typeof(apply_RRuleMonitor), m::RRuleMonitor, arg
         # if m.label == "transP" 
         #     @show Δy[:]
         # end
-        if !all(isfinite.(Δy[:]))
+        if !all(isfinite, Δy[:])
             @info "apply_RRuleMonitor_pullback: encountered non-finite co-gradients Δy " * 
                 "for RRuleMonitor $(m.label)"  
             #@show Δy[:]
@@ -59,7 +59,7 @@ function ChainRulesCore.rrule(::typeof(apply_RRuleMonitor), m::RRuleMonitor, arg
             end for (i,x) in enumerate(args))
         end
         for (i,jac) in enumerate(jacs)
-            if !all(isfinite.(jac))
+            if !all(isfinite, jac)
                 #@show jac
                 @info("apply_RRuleMonitor_pullback: encountered non-finite Jacobian " * 
                     "for argument $(i) in RRuleMonitor $(m.label)")
@@ -89,7 +89,7 @@ end
 # # with DI support only functions of one argument
 # function ChainRulesCore.rrule(::typeof(apply_RRuleMonitor), m::RRuleMonitor, x; kwargs...)
 #     function apply_RRuleMonitor_pullback(Δy)
-#         if !all(isfinite.(Δy))
+#         if !all(isfinite,Δy)
 #             @info "apply_RRuleMonitor_pullback: encountered non-finite co-gradients Δy " * 
 #                 "for RRuleMonitor $(m.label)"  
 #             #@show Δy[:]
@@ -99,7 +99,7 @@ end
 #         # do not call apply_RRuleMonitor because that results in infinite recursion
 #         ftmp = (x_) -> m.f(x_; kwargs...)
 #         jac = DI.jacobian(ftmp, m.ad_backend, x)
-#         if !all(isfinite.(jac))
+#         if !all(isfinite, jac)
 #             #@show jac
 #             @info("apply_RRuleMonitor_pullback: encountered non-finite Jacobian " * 
 #                 "in RRuleMonitor $(m.label)")

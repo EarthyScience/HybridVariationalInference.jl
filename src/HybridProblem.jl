@@ -4,9 +4,8 @@ one struct.
 
 Fields:
 - `θP::ComponentVector`, `θM::ComponentVector`: parameter templates
-- `g::AbstractModelApplicator`, `ϕg::AbstractVector`: ML model and its parameters 
-- `ϕq::ComponentVector`: parameters for the Covariance matrix of the approximate posterior
-- `f_batch`: Process-based model predicting for n_batch sites
+- `g::AbstractModelApplicator`, `ϕg0::AbstractVector`: ML model and its parameters 
+- `pbm_spec`: Process-based model predicting for n_batch sites
 - `priors`: AbstractDict: Prior distributions for all PBM parameters on constrained scale
 - `py`: Likelihood function
 - `transM::Stacked`, `transP::Stacked`: bijectors transforming from unconstrained to 
@@ -21,56 +20,55 @@ Fields:
   defaults to  `(P = [length(θP)], M = [length(θM)])`
 - `pbm_covars::NTuple{N,Symbol}`: names of global parameters used as covariates 
   in the ML model, defaults to `()`, i.e. no covariates fed into the ML model
-- `approx::AbstractHVIApproximation`: the approximation to use for the variational 
+- `approx_spec::AbstractHVIApproxSpec`: the approximation to use for the variational 
   distribution, defaults to `MeanHVIApproximationMat()`, i.e. correlation matrix
   shared across all sites and variance parameters a function of the predicted 
   parameters.
 """
-struct HybridProblem <: AbstractHybridProblem
-    θP::CA.ComponentVector
-    θM::CA.ComponentVector
-    f_batch::Union{Any,AbstractPBMApplicatorSpec}
+struct HybridProblem{ET} <: AbstractHybridProblem
+    #pt::NamedTuple{(:θP,:θM), <:Tuple{CA.ComponentVector{ET}, CA.ComponentVector{ET}}} where ET
+    θP::CA.ComponentVector{ET}
+    θM::CA.ComponentVector{ET}
+    pbm_spec::AbstractPBMApplicatorSpec
     g::AbstractModelApplicator
-    ϕg::Any # depends on framework, TODO rename to ϕg0
+    ϕg0::Any # depends on framework, TODO rename to ϕg0
     priors::AbstractDict
     py::Any # any callable
-    transM::Stacked
-    transP::Stacked
+    trans::NamedTuple{(:transP,:transM), <: Tuple{Stacked, Stacked}}
     cor_ends::@NamedTuple{P::Vector{Int}, M::Vector{Int}} # = (P=(1,),M=(1,))
     train_dataloader::Any   # MLUtils.DataLoader, but may be different such as WeightedDataLoader
     test_data::NamedTuple
     n_indiv::Int
     n_batch::Int
     pbm_covars::NTuple{_N, Symbol} where _N
-    approx::Union{AbstractHVIApproximation, AbstractHVIApproxSpec}
+    approx_spec::AbstractHVIApproxSpec
     penalty_computer::PenaltyComputerOrFunction
     ranef::AbstractRandomEffects
     #penalty_computer::
     #inner constructor to constrain the types
     function HybridProblem(
-            θP::CA.ComponentVector,
-            θM::CA.ComponentVector,
+            θP::CA.ComponentVector{ET},
+            θM::CA.ComponentVector{ET},
             g::AbstractModelApplicator,
-            ϕg::AbstractVector,
-            f_batch::Union{Any,AbstractPBMApplicatorSpec}, # TODO remove Any rename to pbm_spec
+            ϕg0::AbstractVector,
+            pbm_spec::AbstractPBMApplicatorSpec, 
             priors::AbstractDict,
             py,
-            transM::Stacked,
-            transP::Stacked,
+            trans::NamedTuple{(:transP,:transM), <: Tuple{Stacked, Stacked}},
             train_dataloader,
             test_data::NamedTuple,
             n_indiv::Int,
             n_batch::Int;
             cor_ends::NamedTuple = (P = [length(θP)], M = [length(θM)]),
             pbm_covars::NTuple{N,Symbol} = (),
-            approx::Union{AbstractHVIApproximation, AbstractHVIApproxSpec} = MeanHVIApproximationMat(),
+            approx_spec::AbstractHVIApproxSpec = MeanHVIApproximationMat(),
             penalty_computer::PenaltyComputerOrFunction = ZeroPenaltyComputer(),
             ranef::AbstractRandomEffects = NullRandomEffects(),
-    ) where N
-        prob = new(
-            θP, θM, f_batch, g, ϕg, priors, py, transM, transP, cor_ends, 
+    ) where {N, ET}
+        prob = new{ET}(
+            θP, θM, pbm_spec, g, ϕg0, priors, py, trans, cor_ends, 
             train_dataloader, test_data, n_indiv, n_batch, pbm_covars, 
-            approx, penalty_computer, ranef)
+            approx_spec, penalty_computer, ranef)
         check_hybridproblem_par_templates(prob)
         prob
     end
@@ -89,19 +87,18 @@ function update_hybridProblem(prob::AbstractHybridProblem; scenario,
     θP = get_hybridproblem_par_templates(prob; scenario).θP,
     θM = get_hybridproblem_par_templates(prob; scenario).θM,
     g = get_hybridproblem_MLapplicator(prob; scenario)[1],
-    ϕg = get_hybridproblem_MLapplicator(prob; scenario)[2],
+    ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)[2],
     pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario),
     priors = get_hybridproblem_priors(prob; scenario),
     py = get_hybridproblem_neg_logden_obs(prob; scenario),
-    transP = get_hybridproblem_transforms(prob; scenario).transP,
-    transM = get_hybridproblem_transforms(prob; scenario).transM,
+    trans = get_hybridproblem_transforms(prob; scenario),
     train_dataloader = get_hybridproblem_train_dataloader(prob; scenario),
     test_data = get_hybridproblem_test_data(prob; scenario),
     n_indiv_train = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)[1],
     n_indiv_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)[2],
     cor_ends = get_hybridproblem_cor_ends(prob; scenario),
     pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario),
-    approx::Union{AbstractHVIApproximation, AbstractHVIApproxSpec} = get_hybridproblem_HVIApproxSpec(prob; scenario),
+    approx_spec::Union{AbstractHVIApproximation, AbstractHVIApproxSpec} = get_hybridproblem_HVIApproxSpec(prob; scenario),
     penalty_computer::PenaltyComputerOrFunction = get_hybridproblem_penalty_computer(prob; scenario),  
     ranef = get_hybridproblem_ranef(prob; scenario),
     )
@@ -110,52 +107,21 @@ function update_hybridProblem(prob::AbstractHybridProblem; scenario,
         # when ranef has been updated, create new default parameter vector
         error("implement resetting ranef")
         #ranefc = get_ranef_computer(ranef, keys(θM), n_indiv, one(eltype(ϕq)))
-        # ϕq_ranef = setup_ϕq_ranef(ranefc)
-        # ϕq = CA.ComponentVector((;ϕq..., ranef = ϕq_ranef))
     end
     if n_indiv_batch != n_batch_before
         # if updating n_btach, then need to adjust train_dataloader
         train_dataloader = MLUtils.DataLoader(
            train_dataloader.data, batchsize=n_indiv_batch)  
     end
-    HybridProblem(θP, θM, g, ϕg, pbm_spec, priors, py, transM, transP, train_dataloader,
+    HybridProblem(θP, θM, g, ϕg0, pbm_spec, priors, py, trans, train_dataloader,
         test_data, n_indiv_train, n_indiv_batch; cor_ends, pbm_covars, 
-        approx, penalty_computer, ranef)
+        approx_spec, penalty_computer, ranef)
 end
 
 function HybridProblem(prob::HybridProblem; kwargs... )
     update_hybridProblem(prob; scenario = Val(()), kwargs...)
 end
 
-# """
-#     update(prob::HybridProblem; ...)
-
-# Create a copy of prob, with some parts replaced.
-# """
-# function update(prob::HybridProblem;
-#         θP::CA.ComponentVector = prob.θP,
-#         θM::CA.ComponentVector = prob.θM,
-#         g::AbstractModelApplicator = prob.g, 
-#         ϕg::AbstractVector = prob.ϕg,
-#         ϕq::CA.ComponentVector = prob.ϕq,
-#         f_batch = prob.f_batch,
-#         f_allsites = prob.f_allsites,
-#         priors::AbstractDict = prob.priors,
-#         py = prob.py,
-#         # transM::Union{Function, Bijectors.Transform} = prob.transM,
-#         # transP::Union{Function, Bijectors.Transform} = prob.transP,
-#         transM = prob.transM,
-#         transP = prob.transP,
-#         cor_ends::NamedTuple = prob.cor_ends,
-#         pbm_covars::NTuple{N,Symbol} = prob.pbm_covars,
-#         train_dataloader::MLUtils.DataLoader = prob.train_dataloader,
-#         n_covar::Integer = prob.n_covar,
-#         n_indiv::Integer = prob.n_indiv,
-#         n_batch::Integer = prob.n_batch,
-# ) where N
-#     HybridProblem(θM, ϕq, g, ϕg, f_batch, f_allsites, priors, py, transM, transP, 
-#         train_dataloader, n_covar, n_indiv, n_batch, cor_ends, pbm_covars)
-# end
 
 function check_hybridproblem_par_templates(prob::HybridProblem; scenario = ())
     (; θP, θM) = get_hybridproblem_par_templates(prob; scenario)
@@ -174,16 +140,16 @@ function get_hybridproblem_neg_logden_obs(prob::HybridProblem; scenario = ())
 end
 
 function get_hybridproblem_transforms(prob::HybridProblem; scenario = ())
-    (; transP = prob.transP, transM = prob.transM)
+    prob.trans
 end
 
 function get_hybridproblem_PBModelSpec(prob::HybridProblem; scenario = ())
-    @assert prob.f_batch isa AbstractPBMApplicatorSpec "f_batch is not a PBMApplicatorSpec"
-    prob.f_batch
+    @assert prob.pbm_spec isa AbstractPBMApplicatorSpec "pbm_spec is not a PBMApplicatorSpec"
+    prob.pbm_spec
 end
 
 function get_hybridproblem_MLapplicator(prob::HybridProblem; scenario = ())
-    prob.g, prob.ϕg
+    prob.g, prob.ϕg0
 end
 
 function get_hybridproblem_penalty_computer(prob::HybridProblem; scenario = ())
@@ -212,33 +178,11 @@ function get_hybridproblem_priors(prob::HybridProblem; scenario = ())
     prob.priors
 end
 
-
-# function get_hybridproblem_float_type(prob::HybridProblem; scenario = ()) 
-#     eltype(prob.θM)
-# end
-
-"""
-Get the inverse-transformation of lower and upper quantiles of a Vector of Distributions.
-
-This can be used to get proper confidence intervals at unconstrained (log) ζ-scale
-for priors on normal θ-scale for constructing a NormalScalingModelApplicator.
-"""
-function get_quantile_transformed(priors::Tuple, trans; 
-    q95 = (0.05, 0.95))
-    θq = ([quantile(d, q) for d in priors] for q in q95)
-    lowers, uppers = inverse(trans).(θq)
-end
-
-
-function get_hybridproblem_HVIApproximation(prob::HybridProblem; scenario = ())
-    prob.approx
-end
-
 function get_hybridproblem_HVIApproxSpec(prob::HybridProblem; scenario = ())
-    prob.approx
+    prob.approx_spec
 end
-
 
 function get_hybridproblem_ranef(prob::HybridProblem; scenario = ())
     prob.ranef
 end
+

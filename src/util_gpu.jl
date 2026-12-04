@@ -71,7 +71,7 @@ function ChainRulesCore.rrule(::typeof(repeat_rowvector_dummy),
             end 
             # gen = (sum(Δyi[.! is_dummi_i]) for (Δyi, is_dummi_i) in zip(eachcol(Δy[:,:]), eachcol(is_dummy)))
             #xtvec = @SArray[sum(Δyi[.! is_dummi_i]) for (Δyi, is_dummi_i) in zip(eachcol(Δy[:,:]), eachcol(is_dummy))]
-            # if !all(isfinite.(xtvec))
+            # if !all(isfinite, xtvec)
             #     @info "repeat_rowvector_dummy_pullback_bitmatrix: encountered non-finite gradients"
             # end
             copyto!(Δxt, xtvec) 

@@ -71,7 +71,8 @@ function get_loss_ran_tr_f(rng, prob, itrain_site; scenario = Val((:default,)),
                 scatterplot!(pl, log10.(xP_itrain[:,1]), y_pred[:,1]; label="pred")
                 θMs_tr_ranef
             end
-            nLy = if !all(isfinite.(y_pred[isfinite.(y_o)]))                
+            # TODO remove allocation with isfinite.(y_o)
+            nLy = if !all(isfinite, y_pred[isfinite.(y_o)])                
                 #@warn "encountered non-finite y_pred"
                 # random effect so large, that infinite after transformation
                 T(1e6)

@@ -22,6 +22,7 @@ f_pop! = function(pred, θs, xPc::CA.ComponentVector{T}) where T
     # Return zero prediction for rows with NaN drivers, do the same for observations
     # Replace NaN drivers by a finite value before using them, and select output with
     # ifelse rather than multiplying by mask: 0 * NaN partials would yield NaN gradients.
+    # TODO pass is_valid down rather than computing it here (and allocating)
     is_valid = isfinite.(CA.getdata(S1)) 
     S1v = ifelse.(is_valid, S1, zero(eltype(S1)))
     @row_valviews a1, a2, b, c = θs

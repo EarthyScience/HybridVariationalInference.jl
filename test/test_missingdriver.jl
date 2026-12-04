@@ -24,7 +24,7 @@ using Lux  # in order to load extension
 # TODO actually construct NANs in driver
 scenario_base = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,:covarK2,:uniscaling,))  
 scenario = scenario_base
-#call_only = true
+call_only = true
 
 function test_scen(scenario, call_only = true) 
     scen = CP._val_value(scenario)

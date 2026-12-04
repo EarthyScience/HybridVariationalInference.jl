@@ -52,7 +52,7 @@ function neg_logden_indep_normal(obs::AbstractArray{TO,DO}, μ::AbstractArray{TP
             "but got array of dimension $D")
     end
     #nlogL_sites = colsum_finite_obs(nlogL, obs)
-    # if !all(isfinite.(nlogL_sites))
+    # if !all(isfinite, nlogL_sites)
     #     @show nlogL_sites, μ
     #     @warn("encountered non-finite loglikelihood in neg_logden_indep_normal")
     #     Main.@infiltrate_main
