@@ -250,9 +250,10 @@ function construct_dataloader_from_synthetic(rng::AbstractRNG, prob::AbstractHyb
     @assert size(y_unc,2) == n_indiv
     i_indiv = setdiff(1:n_indiv, i_indiv_test)
     i_indiv_train = 1:length(i_indiv) # index into training data
+    datarow_valid = is_xP_finite(xP)
     train_loader = MLUtils.DataLoader((
         CA.getdata(xM)[:,i_indiv], CA.getdata(xP)[:,i_indiv], 
-        y_o[:,i_indiv], y_unc[:,i_indiv], i_indiv_train);
+        y_o[:,i_indiv], y_unc[:,i_indiv], datarow_valid[:,i_indiv], i_indiv_train);
         batchsize = n_batch, partial = false)
     return (train_loader)
 end
@@ -295,10 +296,11 @@ function gdev_hybridproblem_data(data::Tuple; gdevs = nothing,
     # gdev_M = :use_gpu ∈ _val_value(scenario) ? gdev : identity,
     # gdev_P = :f_on_gpu ∈ _val_value(scenario) ? gdev : identity,
     ) 
-    xM, xP, y_o, y_unc, i_indiv_train = data
+    xM, xP, y_o, y_unc, datarow_valid, i_indiv_train = data
     xM_dev = gdev_M(xM)
-    xP_dev, y_o_dev, y_unc_dev = (gdev_P(xP), gdev_P(y_o), gdev_P(y_unc)) 
-    (xM_dev, xP_dev, y_o_dev, y_unc_dev, i_indiv_train)
+    xP_dev, y_o_dev, y_unc_dev, datarow_valid_dev = (
+        gdev_P(xP), gdev_P(y_o), gdev_P(y_unc), gdev_P(datarow_valid)) 
+    (xM_dev, xP_dev, y_o_dev, y_unc_dev, datarow_valid_dev, i_indiv_train)
 end
 
 """

@@ -60,7 +60,7 @@ Alternatively, one can extract entire parameter vectors and compute in one:
     pred
 ```
 """
-function f_doubleMM!(pred, θs, xPc::CA.ComponentVector{T}) where T
+function f_doubleMM!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     S1 = CA.getdata(view(xPc, Val(:S1), :))
     S2 = CA.getdata(view(xPc, Val(:S2), :))
     # cycle across columns of different MC-runs
@@ -72,7 +72,7 @@ function f_doubleMM!(pred, θs, xPc::CA.ComponentVector{T}) where T
     pred
 end    
 
-function f_doubleMM_pop!(pred, θs, xPc::CA.ComponentVector{T}) where T
+function f_doubleMM_pop!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     S1 = view(xPc, Val(:S1), :)
     S2 = view(xPc, Val(:S2), :)
     # is_valid = isfinite.(S1) .&& isfinite.(S2)
@@ -245,13 +245,16 @@ function HVI.get_hybridproblem_train_dataloader(prob::DoubleMMCase; scenario::Va
     #    HVI.get_hybridproblem_n_covar, which be default relies on the train_dataloader
     dl = construct_dataloader_from_synthetic(rng, prob; scenario, n_batch, kwargs...) 
     if (:driverNAN ∈ scen)
-        (xM, xP, y_o, y_unc, i_indiv_train) = dl.data
+        (xM, xP, y_o, y_unc, datarow_valid, i_indiv_train) = dl.data
         # set the last two entries of the S1 drivers and observations of the second site NaN
+        # S1 occupies the first n_obs rows of xP, hence rows of xP match observation rows
         is_obs = 7:8
         i_site = 2
         xP[is_obs,i_site] .= NaN
         y_o[is_obs,i_site] .= NaN
-        train_loader = MLUtils.DataLoader((CA.getdata(xM), CA.getdata(xP), y_o, y_unc, i_indiv_train);
+        datarow_valid[is_obs,i_site] .= false
+        train_loader = MLUtils.DataLoader((CA.getdata(xM), CA.getdata(xP), y_o, y_unc, 
+            datarow_valid, i_indiv_train);
             batchsize = n_batch, partial = false)
     else
         dl
@@ -265,7 +268,8 @@ function HVI.get_hybridproblem_test_data(prob::DoubleMMCase; scenario::Val{scen}
     i_inidv_test = HVI.get_i_sites_test(prob; scenario) 
     i_indiv_train = zeros(length(i_inidv_test)) # index into training data
     (; xM = xM[:, i_inidv_test], xP = xP[:, i_inidv_test], y_o = y_o[:, i_inidv_test],
-        y_unc = y_unc[:, i_inidv_test], i_indiv_train)
+        y_unc = y_unc[:, i_inidv_test], 
+        datarow_valid = is_xP_finite(xP)[:, i_inidv_test], i_indiv_train)
 end
 
 function HVI.get_i_sites_test(prob::DoubleMMCase; scenario::Val{scen}) where {scen}

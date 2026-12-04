@@ -11,8 +11,10 @@ Fields:
 - `transM::Stacked`, `transP::Stacked`: bijectors transforming from unconstrained to 
   constrained scale for site-specific and global parameters respectively.
 - `train_dataloader`: e.g. `MLUtils.DataLoader` providing Tuple of matrices 
-  `(xM, xP, y_o, y_unc, itrain_sites)`: covariates, model drivers, observations, 
-  observation uncertainties and index of provided sites.
+  `(xM, xP, y_o, y_unc, datarow_valid, i_indiv_train)`: covariates, model drivers, 
+  observations, observation uncertainties, 
+  Boolean matrix `(n_obs x n_site)` indicating rows with all drivers finite
+  (see [`is_xP_finite`](@ref)), and index of provided sites.
 - `test_data::Tuple of the same form as with `train_dataloader` for testset data.
 - `n_covar::Int`, `n_indiv::Int`, `n_batch::Int`: number covariates,
   number of sites, and number of sites within one batch

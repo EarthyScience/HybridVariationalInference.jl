@@ -44,8 +44,8 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     train_loader = get_hybridproblem_train_dataloader(prob; scenario)
     # TODO replace key itrain_sites by i_indiv_train 
     tmp = get_hybridproblem_test_data(prob; scenario) 
-    indiv_args_test = (;tmp[keys(tmp)[1:4]]..., i_indiv_train = tmp.i_indiv_train)
-    keys_indiv = (:xM, :xP, :y_o, :y_unc, :i_indiv_train)
+    indiv_args_test = (;tmp.xM, tmp.xP, tmp.y_o, tmp.y_unc, tmp.datarow_valid, tmp.i_indiv_train)
+    keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(train_loader))
     n_indiv_test = size(indiv_args_test.y_o,2)
     n_indiv_train, n_indiv_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
@@ -259,7 +259,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
 )
     # TODO remove redundancy with solve
     h0 = elbo_helpers
-    keys_indiv = (:xM, :xP, :y_o, :y_unc, :i_indiv_train)
+    keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
     n_indiv_train, n_indiv_batch_  = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     n_obs, n_indiv_batch = size(indiv_args1.y_o)
@@ -360,7 +360,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     is_ret_sample = (keys_stat == ())
     h0 = elbo_helpers
     #dataloader = get_hybridproblem_train_dataloader(prob; scenario)
-    keys_indiv = (:xM, :xP, :y_o, :y_unc, :i_indiv_train)
+    keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
     n_obs, n_indiv = size(indiv_args1.y_o)
     # for sampling do not care about scaling the elbo by n_indiv_train/n_batch

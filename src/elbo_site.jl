@@ -115,7 +115,12 @@ end
 
 function _mapreduce_nelboi_z(f, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray)
     ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
-    mapreduce(f, +, helpers_indiv, rnormMs, zip_eachlastdims(nljoint_args_inds), ϕm_it)
+    # index-based rather than zip: zipping many per-individual iterators made the
+    # iteration state heap-allocated
+    nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
+    mapreduce(+, eachindex(helpers_indiv)) do i
+        f(helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i])
+    end
 end
 
 # to check the pullback of ζsP to μζP and ζsP_resid with Enzyme
@@ -570,13 +575,13 @@ function exp_nLi!(
     # frac_cluster_all,
 ) 
     n_obs, n_MC = size(y_pred)
-    (;xP, y_o, y_unc, i_indiv_train) = nljoint_args_indi
+    (;xP, y_o, y_unc, datarow_valid, i_indiv_train) = nljoint_args_indi
     @assert size(y_o) == size(y_unc) == (n_obs,)
     @assert size(θsP,2) == size(θsM,2) == n_MC
     (;f!,fLogLik) = nljoint_args_fix
     #θsPc = CA.ComponentMatrix(θsP, axθP, CA.FlatAxis())
     #θsMc = CA.ComponentMatrix(θsM, axθM, CA.FlatAxis())
-    apply_model!(y_pred, f!, θsP, θsM, xP)
+    apply_model!(y_pred, f!, θsP, θsM, xP, datarow_valid)
     nL_reg = sum(y_pred) / n_MC
     nL = fLogLik(y_pred, y_o, y_unc, hi.y_buffer) / n_MC
     # nL = (5 * sum(θsP) + 3 * sum(θsM)) / n_MC
@@ -596,7 +601,7 @@ function exp_nLi!(
     #     i_indiv_train, intθMs, intθP, ranef, frac_cluster_all)
 end
 
-function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}) where T
+function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     # variant that computes the model jointly across parameter vectors in a broadcast
     #   using @row_valviews
     local n_θP, n_θM, n_MC, θsPc, θsMc
@@ -621,7 +626,7 @@ function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}) where T
     pred
 end
 
-function fθpop_dummy2!(pred, θs, xPc::CA.ComponentVector{T}) where T
+function fθpop_dummy2!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     # variant that runs the model separately for each parameter vector
     #   using eachcol(θs) and @unpack_val
     #   using view(pred,:,j) to avoid intermediate allocations

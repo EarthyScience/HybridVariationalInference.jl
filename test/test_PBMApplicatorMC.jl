@@ -4,7 +4,7 @@ import HybridVariationalInference as CP
 using ComponentArrays: ComponentArrays as CA
 
 
-function f_pop!(pred, θsc, xPc)
+function f_pop!(pred, θsc, xPc, datarow_valid)
     a1 = view(θsc, Val(:a1),:)
     a2 = view(θsc, Val(:a2),:)
     b = view(θsc, Val(:b),:)
@@ -31,12 +31,13 @@ end
     θsM = (θM .* ones(n_MC)') .+ abs2.(randn(length(θM), n_MC) .* 0.1)
     θsFix = (θFix .* ones(n_MC)') 
     θs = vcat(vcat(θsP, θsM), θsFix)
-    y_obs = f_pop!(zeros(n_obs, n_MC), θs, xPvec)
+    datarow_valid = CP.is_xP_finite(xPvec)
+    y_obs = f_pop!(zeros(n_obs, n_MC), θs, xPvec, datarow_valid)
     pred = similar(y_obs)
     g = PBMPopulationApplicator(f_pop!, n_MC; θP, θM, θFix, xPvec)
-    ret = CP.apply_model!(similar(y_obs), g,θsP, θsM, xPvec)
+    ret = CP.apply_model!(similar(y_obs), g,θsP, θsM, xPvec, datarow_valid)
     @test ret ≈ y_obs
-    @test ((pred, g,θsP, θsM, xPvec) -> @allocated CP.apply_model!(pred, g,θsP, θsM, xPvec))(pred, g,θsP, θsM, xPvec) == 0
+    @test ((pred, g,θsP, θsM, xPvec, datarow_valid) -> @allocated CP.apply_model!(pred, g,θsP, θsM, xPvec, datarow_valid))(pred, g,θsP, θsM, xPvec, datarow_valid) == 0
     # function loop_apply_model(n, g,θsP, θsM, xPvec)
     #     for i in 1:n
     #         CP.apply_model!(pred, g,θsP, θsM, xPvec)

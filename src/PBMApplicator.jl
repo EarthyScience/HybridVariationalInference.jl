@@ -4,9 +4,12 @@ global parameters, `θP`, site-specific parameters, `θMs` (sites in columns),
 and site-specific model drivers, `xP` (sites in columns),
 It returns a matrix of predictions sites in columns.    
 
-Specific implementations need to provide function `apply_model(app, θsP, θsM, xP)`.
+Specific implementations need to provide function 
+`apply_model!(pred, app, θsP, θsM, xP, datarow_valid)`.
 where
 - `θsP` and `θsM` `(n_par x n_MC)`. 
+- `datarow_valid`: Boolean array of shape `(n_obs)` or `(n_obs x n_site)` 
+  that is `false` for rows, where some driver in `xP` is not finite, see [`is_xP_finite`](@ref).
 - Result is a tuple with two entries, .
   The first entry are observations of shape `(n_obs x n_site_pred x n_MC)`
   The second entry are additional results of shape `(n_add x n_site_pred x n_MC)`
@@ -23,11 +26,12 @@ abstract type AbstractPBMApplicatorSpec end
 function apply_model! end  
 
 function apply_model(app::AbstractPBMApplicator, 
-    θsP::Union{AbstractVector, AbstractMatrix}, θsM::AbstractMatrix, xPvec::AbstractVector)
+    θsP::Union{AbstractVector, AbstractMatrix}, θsM::AbstractMatrix, xPvec::AbstractVector, 
+    datarow_valid::AbstractVector{Bool}) 
     n_MC = size(θsM, 2)
     n_obs = get_n_obs(xPvec)
     pred = Matrix{eltype(θsM)}(undef, n_obs, n_MC)
-    apply_model!(pred, app, θsP, θsM, xPvec)
+    apply_model!(pred, app, θsP, θsM, xPvec, datarow_valid)
 end
 @inline function get_n_obs(xP::CA.ComponentVector)
     #isempty(keys(xP)) ? length(xP) : length(xP[Val(keys(xP)[1])])
@@ -38,23 +42,59 @@ end
 With xP being a Matrix predict for forach column, using the ith column of θsM
 """
 function apply_model(app::AbstractPBMApplicator, 
-    θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractMatrix)
+    θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractMatrix, 
+    datarow_valid::AbstractMatrix{Bool} = is_xP_finite(xP) # default is allocating
+    ) 
     n_indiv = size(xP, 2)
     @assert size(θsM,2) == n_indiv
     n_obs = get_n_obs(xP[:,1])
     pred = Matrix{eltype(θsM)}(undef, n_obs, n_indiv)
     θsP = reshape(θP,:,1)
     # MAYBE parallelize using SharedArrays
-    foreach(eachcol(xP), 1:n_indiv) do xPvec, i
-        apply_model!(@view(pred[:,i:i]), app, θsP, @view(θsM[:,i:i]), xPvec)
+    foreach(eachcol(xP), eachcol(datarow_valid), 1:n_indiv) do xPvec, is_valid, i
+        apply_model!(@view(pred[:,i:i]), app, θsP, @view(θsM[:,i:i]), xPvec, is_valid)
     end
     pred
 end
 
 
-function (app::AbstractPBMApplicator)(θsP::AbstractArray, θsM::AbstractArray, xP::AbstractArray) 
-    apply_model(app, θsP, θsM, xP)
+function (app::AbstractPBMApplicator)(θsP::AbstractArray, θsM::AbstractArray, 
+    xP::AbstractArray{XT, XD}, 
+    datarow_valid::AbstractArray{Bool, XD} = is_xP_finite(xP)) where {XT, XD}
+    apply_model(app, θsP, θsM, xP, datarow_valid)
 end
+
+"""
+    is_xP_finite(xP::CA.ComponentVector)
+    is_xP_finite(xP::CA.ComponentMatrix)
+
+Determine for each observation row, whether all drivers in `xP` are finite.
+For a `ComponentMatrix` with sites in columns, returns a `BitMatrix` `(n_obs x n_site)`.
+The in-place variants are `is_xP_finite!(v, xP)`.
+"""
+function is_xP_finite(xP::CA.ComponentVector)
+    mapreduce(key -> isfinite.(xP[key]), (x,y) -> x .& y, keys(xP))
+end
+function is_xP_finite!(v::AbstractVector{Bool}, xP::CA.ComponentVector)
+    v .= true
+    for key in keys(xP)
+        v .= v .& isfinite.(view(xP, key)) 
+    end
+    v
+end
+function is_xP_finite(xP::CA.ComponentMatrix)
+    m = BitMatrix(undef, get_n_obs(xP[:,1]), size(xP,2))
+    is_xP_finite!(m, xP)
+end
+function is_xP_finite!(m::AbstractMatrix{Bool}, xP::CA.ComponentMatrix)
+    n_col =  size(xP,2)
+    @assert size(m) == (get_n_obs(xP[:,1]), n_col)
+    for j in 1:n_col
+        is_xP_finite!(@view(m[:,j]), @view(xP[:,j]))
+    end
+    m
+end
+
 
 """
     NullPBMApplicator()
@@ -63,7 +103,9 @@ Process-Base-Model applicator that returns its θMs inputs. Used for testing.
 """
 struct NullPBMApplicator <: AbstractPBMApplicator end
 
-function apply_model!(pred::AbstractMatrix, app::NullPBMApplicator, θsP::AbstractVector, θsM::AbstractMatrix, xP)
+function apply_model!(pred::AbstractMatrix, app::NullPBMApplicator, θsP::AbstractVector, 
+    θsM::AbstractMatrix, 
+    xP::AbstractArray{<:Any,XD}, datarow_valid::AbstractArray{Bool,XD}) where {XD}
     pred .= θsM
 end
 
@@ -124,19 +166,21 @@ to a `ComponentMatrix` with parameters with one column for each parameterization
 can be column-indexed by Symbols.
 
 ## Arguments 
-- `fθpop!`: process model, process model `f!(pred, θc, xPc)`, which is agnostic of the partitioning
+- `fθpop!`: process model, process model `f!(pred, θc, xPc, datarow_valid)`, which is agnostic of the partitioning
    of parameters into fixed, global, and individual.
     - `θc`: parameters: `ComponentMatrix` (n_par x n_MC) with each row a parameter vector
     - `xPc`: observations: `ComponentVector (n_obs) with observationsfor one site
+    - `datarow_valid`: `AbstractVector{Bool}` (n_obs), `false` for observation rows
+      with non-finite drivers.
    Drivers may contain `NaN` (e.g. padded observations). `fθpop!` must then replace them
    by a finite value before using them in differentiable expressions and afterwards
    mask the prediction with `ifelse` in a separate statement, e.g.
    ```julia
-   xv = ifelse.(is_valid, x, zero(eltype(x)))
+   xv = ifelse.(datarow_valid, x, zero(eltype(x)))
    pred .= f.(θ, xv)
-   pred .= ifelse.(is_valid, pred, zero(eltype(pred)))
+   pred .= ifelse.(datarow_valid, pred, zero(eltype(pred)))
    ```
-   Multiplying by a mask, e.g. `is_valid .* f.(θ, x)`, gives correct predictions
+   Multiplying by a mask, e.g. `datarow_valid .* f.(θ, x)`, gives correct predictions
    but `NaN` gradients in reverse mode, because the zero adjoint is multiplied by `NaN`
    partials. Fusing the masking `ifelse` into the expression of `f` also yielded `NaN`
    gradients with Enzyme when parameters were row views from `@row_valviews`.
@@ -186,7 +230,8 @@ end
 
 # single site (xP Vector), several MC (P and Ms Matrix)
 function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
-    θsP::AbstractMatrix, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}
+    θsP::AbstractMatrix, θsM::AbstractMatrix, 
+    xP::AbstractVector, datarow_valid::AbstractVector{Bool}) where {AXS,AXP}
     local θc, xPc, θFixm_dual
     # Symbol access into Vcat allocates in Gradient, roll own VcatCAs
     # θc = CA.ComponentMatrix(
@@ -204,21 +249,20 @@ function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP},
         " need have the same eltype, but was $((eltype(θsP), eltype(θsM), eltype(θFixm_dual)))"
     @assert size(θFixm_dual,2) == size(θsM,2) "Fixm must have same number of columns=$(size(θFixm_dual,2)) (MC-runs)  as θsM=$(size(θsM,2))"
     θc = VcatCAs(AXS, CA.getdata(θsP), CA.getdata(θsM), θFixm_dual)
-    #xPc = app.int_xP(CA.getdata(xP))
-    #xPc = CA.ComponentArray(CA.getdata(xP), AXP, θc.flataxes...)
     xPc = CA.ComponentVector(CA.getdata(xP), AXP)
-    app.fθpop!(pred, θc, xPc)  
-    #app.fθpop!(pred, θc, xP)  
+    app.fθpop!(pred, θc, xPc, datarow_valid)  
     pred
 end
+
 # given just a single θP
 function apply_model!(pred, app::PBMPopulationApplicator{AXS,AXP}, 
-    θP::AbstractVector, θsM::AbstractMatrix, xP::AbstractVector) where {AXS,AXP}
+    θP::AbstractVector, θsM::AbstractMatrix, 
+    xP::AbstractVector, datarow_valid::AbstractVector{Bool}) where {AXS,AXP}
     # view θP repeated across MC columns: no copy, so Dual eltypes and Enzyme shadows 
     # pass through, and columns are summed in the gradient.
     # Columns alias θP: fθpop! must not mutate its parameters.
     θsP = view(reshape(CA.getdata(θP), :, 1), :, app.i_MC1)
-    apply_model!(pred, app, θsP, θsM, xP)
+    apply_model!(pred, app, θsP, θsM, xP, datarow_valid)
 end
 
 

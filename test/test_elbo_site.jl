@@ -127,7 +127,8 @@ import ForwardDiff
         )
     y_o1 = randn(eltype(ϕqP), n_obs, n_indiv_batch)
     y_unc1 = zeros(eltype(ϕqP), n_obs, n_indiv_batch) .+ 0.01
-    indiv_args1 = (;xM, xP = xP1, y_o=y_o1, y_unc = y_unc1,i_indiv_train = 1:n_indiv_batch) 
+    indiv_args1 = (;xM, xP = xP1, y_o=y_o1, y_unc = y_unc1,
+        datarow_valid = trues(n_obs, n_indiv_batch), i_indiv_train = 1:n_indiv_batch) 
     ϕm1 = CP.apply_model(g, xM, ϕg)
     #
 

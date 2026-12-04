@@ -17,20 +17,18 @@ di_backend_fd = DI.AutoForwardDiff(; chunksize)
 using MLDataDevices
 #import CUDA, cuDNN, GPUArraysCore
 
-f_pop! = function(pred, θs, xPc::CA.ComponentVector{T}) where T
+f_pop! = function(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     S1 = xPc[Val(:s1)]
     # Return zero prediction for rows with NaN drivers, do the same for observations
     # Replace NaN drivers by a finite value before using them, and select output with
     # ifelse rather than multiplying by mask: 0 * NaN partials would yield NaN gradients.
-    # TODO pass is_valid down rather than computing it here (and allocating)
-    is_valid = isfinite.(CA.getdata(S1)) 
-    S1v = ifelse.(is_valid, S1, zero(eltype(S1)))
+    S1v = ifelse.(datarow_valid, S1, zero(eltype(S1)))
     @row_valviews a1, a2, b, c = θs
     # convert parameters to row vectors, so both parameters and drivers are recyled to matrix 
     pred .= a1' .+  log.(a2') .* abs2.(cos.(b' .- 0.2)) .* S1v.^2
     # mask in a separate statement: when fused into the expression above, Enzyme yielded 
     # NaN gradients with views from @row_valviews
-    pred .= ifelse.(is_valid, pred, zero(eltype(pred)))
+    pred .= ifelse.(datarow_valid, pred, zero(eltype(pred)))
     pred
 end
 
@@ -42,8 +40,9 @@ end
     n_obs = 3
     n_site = 5
     n_MC = 4
-    xPvec = CA.ComponentVector(s1 = 1.0:n_obs)
-    xPc = xPvec .* ones(n_site)' .+ abs2.(randn(n_obs, n_site) .* 0.1)
+    xPvec = CA.ComponentVector(s1 = 1.0:n_obs, s2 = 10.0 .+ (1.0:n_obs))
+    xPc = xPvec .* ones(n_site)' .+ abs2.(randn(2 * n_obs, n_site) .* 0.1)
+    datarow_valid = CA.getdata(isfinite.(xPc[Val(:s1),:]))
     θP = CA.ComponentVector(b=3.0)
     θM = CA.ComponentVector(a1=2.0,a2=1.0)
     θFix  = CA.ComponentVector(c=1.5)
@@ -54,58 +53,66 @@ end
     θsFix = (θFix .* ones(n_MC)')
     θc = CP.VcatCAs(axθ, CA.getdata(θsP), CA.getdata(θsM), CA.getdata(θsFix))    
     pred = Matrix{Float64}(undef, n_obs, n_MC)
-    pred1 = copy(f_pop!(pred, θc, xPc[:,1]))
+    pred1 = copy(f_pop!(pred, θc, xPc[:,1], datarow_valid[:,1]))
     g = PBMPopulationApplicator(f_pop!, n_MC; θP, θM, θFix, xPvec, 
         diffchunk = ForwardDiff.Chunk(chunksize))
     # single site (xP Vector), several MC (P and Ms Matrix)
-    HVI.apply_model!(randn!(pred), g, θsP, θsM, xPc[:,1])
+    HVI.apply_model!(randn!(pred), g, θsP, θsM, xPc[:,1], datarow_valid[:,1])
     @test pred ≈ pred1
-    pred2 = HVI.apply_model(g, θsP, θsM, xPc[:,1])
+    pred2 = HVI.apply_model(g, θsP, θsM, xPc[:,1], datarow_valid[:,1])
     @test pred2 ≈ pred1
     # given only single θP
-    HVI.apply_model!(randn!(pred), g, θP, θsM, xPc[:,1])
+    HVI.apply_model!(randn!(pred), g, θP, θsM, xPc[:,1], datarow_valid[:,1])
     @test pred ≈ pred1
-    pred2 = HVI.apply_model(g, θP, θsM, xPc[:,1])
+    pred2 = HVI.apply_model(g, θP, θsM, xPc[:,1], datarow_valid[:,1])
     @test pred2 ≈ pred1
 
     # single array of active parameters: ForwardDiff requires an AbstractArray
     #θPM = CA.ComponentVector(θsP = CA.getdata(θsP), θsM = CA.getdata(θsM))
     θPM = CA.ComponentVector(θsP = CA.getdata(θP), θsM = CA.getdata(θsM))
-    fsum = (θPM, g, xPvec) -> sum(HVI.apply_model(g, θPM.θsP, θPM.θsM, xPvec))
-    # TODO use  θFixm into a buffer owned by app (as the DiffCache path 
-    grPs = DI.gradient(fsum, di_backend_rt, θPM, DI.Constant(g), DI.Constant(xPc[:,1]))
+    fsum = (θPM, g, xPvec, datarow_valid) -> sum(HVI.apply_model(g, θPM.θsP, θPM.θsM, xPvec, datarow_valid))
+    grPs = DI.gradient(fsum, di_backend_rt, θPM, DI.Constant(g), DI.Constant(xPc[:,1]), DI.Constant(datarow_valid[:,1]))
     #grPs = DI.gradient(fsum, di_backend, θPM, DI.Constant(g), DI.Constant(xPc[:,1]))
-    grPs_fd = DI.gradient(fsum, di_backend_fd, θPM, DI.Constant(g), DI.Constant(xPc[:,1]))
+    grPs_fd = DI.gradient(fsum, di_backend_fd, θPM, DI.Constant(g), DI.Constant(xPc[:,1]), DI.Constant(datarow_valid[:,1]))
     @test grPs_fd.θsP ≈ grPs.θsP
     @test grPs_fd.θsM ≈ grPs.θsM
     # single θP is viewed repeated across MC columns: gradient must equal the sum across
     # columns of the gradient with θP repeated as a matrix
     θPMm = CA.ComponentVector(θsP = CA.getdata(θsP), θsM = CA.getdata(θsM))
-    grPs_m = DI.gradient(fsum, di_backend_rt, θPMm, DI.Constant(g), DI.Constant(xPc[:,1]))
+    grPs_m = DI.gradient(fsum, di_backend_rt, θPMm, DI.Constant(g), DI.Constant(xPc[:,1]), DI.Constant(datarow_valid[:,1]))
     @test grPs.θsP ≈ vec(sum(grPs_m.θsP; dims=2))
     @test grPs.θsM ≈ grPs_m.θsM
 
     xPc_NaN = copy(xPc); xPc_NaN[2:3,1] .= NaN
+    datarow_valid_NaN = CP.is_xP_finite(xPc_NaN[:,1])
+    @test datarow_valid_NaN == [true, false, false]
+    datarow_valid_NaN .= false
+    CP.is_xP_finite!(datarow_valid_NaN, xPc_NaN[:,1])
+    @test datarow_valid_NaN == [true, false, false]
+    datarow_valid_NaN = CP.is_xP_finite(xPc_NaN)
+    @test datarow_valid_NaN[:,1] == [true, false, false]
+    @test all(datarow_valid_NaN[:,2:end])
+    #    
     # include("test/test_scratch.jl")
     # g = PBMPopulationApplicator(f_pop!, n_MC; θP, θM, θFix, xPvec) # need to recreate to have effect?
-    pred_NaN = copy(HVI.apply_model!(randn!(pred), g, θP, θsM, xPc_NaN[:,1]))
+    pred_NaN = copy(HVI.apply_model!(randn!(pred), g, θP, θsM, xPc_NaN[:,1], datarow_valid_NaN[:,1]))
     @test pred_NaN[1,:] ≈ pred1[1,:]
     @test pred_NaN[2:3,:] ≈ zero(pred_NaN[2:3,:])
 
 
-    xP_before = copy(xPc_NaN[:,1]); xP_arg = xPc_NaN[:,1]
-    DI.gradient(fsum, di_backend_rt, θPM, DI.Constant(g), DI.Constant(xP_arg))
+    xP_before = copy(xPc_NaN[:,1]); xP_arg = xPc_NaN[:,1]; datarow_valid_arg = datarow_valid_NaN[:,1]
+    DI.gradient(fsum, di_backend_rt, θPM, DI.Constant(g), DI.Constant(xP_arg), DI.Constant(datarow_valid_arg))
     isequal(xP_arg, xP_before)
 
-    gr_NaN = DI.gradient(fsum, di_backend_rt, θPM, DI.Constant(g), DI.Constant(xPc_NaN[:,1]))
+    gr_NaN = DI.gradient(fsum, di_backend_rt, θPM, DI.Constant(g), DI.Constant(xPc_NaN[:,1]), DI.Constant(datarow_valid_NaN[:,1]))
     @test all(isfinite, gr_NaN.θsP)
     @test all(isfinite, gr_NaN.θsM)
     # masked rows must not contribute: compare to gradient of only the valid first row
-    gr_row1 = DI.gradient((θPM, g, xPvec) -> sum(HVI.apply_model(g, θPM.θsP, θPM.θsM, xPvec)[1,:]), 
-        di_backend_rt, θPM, DI.Constant(g), DI.Constant(xPc[:,1]))
+    gr_row1 = DI.gradient((θPM, g, xPvec, datarow_valid) -> sum(HVI.apply_model(g, θPM.θsP, θPM.θsM, xPvec, datarow_valid)[1,:]), 
+        di_backend_rt, θPM, DI.Constant(g), DI.Constant(xPc[:,1]), DI.Constant(datarow_valid_NaN[:,1]))
     @test gr_NaN.θsP ≈ gr_row1.θsP
     @test gr_NaN.θsM ≈ gr_row1.θsM
-    gr_NaN_fd = DI.gradient(fsum, di_backend_fd, θPM, DI.Constant(g), DI.Constant(xPc_NaN[:,1]))
+    gr_NaN_fd = DI.gradient(fsum, di_backend_fd, θPM, DI.Constant(g), DI.Constant(xPc_NaN[:,1]), DI.Constant(datarow_valid_NaN[:,1]))
     @test gr_NaN_fd.θsP ≈ gr_NaN.θsP
     @test gr_NaN_fd.θsM ≈ gr_NaN.θsM
 end;

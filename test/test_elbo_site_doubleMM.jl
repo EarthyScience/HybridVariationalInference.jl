@@ -54,7 +54,7 @@ scen = CP._val_value(scenario)
 
     indiv_args1 = (;xM = CA.getdata(xM)[:,i_indiv_batch], xP = CA.getdata(xP)[:,i_indiv_batch], 
         y_o = CA.getdata(y_o)[:,i_indiv_batch], y_unc = CA.getdata(y_unc)[:,i_indiv_batch], 
-        i_indiv_train = i_indiv_batch) 
+        datarow_valid = CP.is_xP_finite(xP)[:,i_indiv_batch], i_indiv_train = i_indiv_batch) 
     #
     pbm_spec = get_hybridproblem_PBModelSpec(prob0; scenario)
     pbm = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, n_MC_val, diffchunk)      

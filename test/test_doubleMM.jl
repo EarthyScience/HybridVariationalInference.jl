@@ -209,21 +209,22 @@ end
     pred_dc = PAT.DiffCache(pred, chunksize)
     y_oi = y_o[:,i_indiv]
     y_unci = y_unc[:,i_indiv]
+    datarow_validi = is_xP_finite(xPi)
     fcost = let θsFix = θsFix, θsFix_dc = θsFix_dc, pred=pred, pred_dc = pred_dc
-        (θvec, xPi, y_oi, y_unci) -> begin
+        (θvec, xPi, y_oi, y_unci, datarow_validi) -> begin
             θFixm_dual = eltype(θvec) <: ForwardDiff.Dual ? PAT.get_tmp(θsFix_dc, θvec) : θsFix
             pred_dual = eltype(θvec) <: ForwardDiff.Dual ? PAT.get_tmp(pred_dc, θvec) : pred
             θs = CP.VcatCAs(axθ, CA.getdata(θvec.θsP), CA.getdata(θvec.θsM), CA.getdata(θFixm_dual))    
-            CP.DoubleMM.f_doubleMM!(pred_dual, θs, xPi)
+            CP.DoubleMM.f_doubleMM!(pred_dual, θs, xPi, datarow_validi)
             res = sum((pred_dual .- y_oi)./y_unci) # sum across parameters and MC columns
             res
         end
     end
     #fcost = CP.tmp_fcost(is, intθ, fneglogden)
-    cost = @inferred fcost(θvec, xPi, y_oi, y_unci)
+    cost = @inferred fcost(θvec, xPi, y_oi, y_unci, datarow_validi)
     # @descend_code_warntype fcost(θvec, xPM, y_o, y_unc)
     #ygrad = DI.gradient(θv -> fcost(θv, xPM, y_o, y_unc), backend, θvec)
-    ygrad = DI.gradient(fcost, di_backend_fd, θvec, DI.Constant(xPi), DI.Constant(y_oi), DI.Constant(y_unci))
+    ygrad = DI.gradient(fcost, di_backend_fd, θvec, DI.Constant(xPi), DI.Constant(y_oi), DI.Constant(y_unci), DI.Constant(datarow_validi))
     @test ygrad isa CA.ComponentArray
     if gdev isa MLDataDevices.AbstractGPUDevice
         # θg = gdev(θ)

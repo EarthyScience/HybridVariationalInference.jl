@@ -206,9 +206,12 @@ end
 function _folds_mapreduce_nelboi_z(cl, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray, 
     n_indiv_batch, executor, init)
     ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
-    Folds.mapreduce(cl, make_tuple_reducer(+), 
-        zip(helpers_indiv, rnormMs, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv_batch),
-        executor; init)
+    # index-based rather than zip: zipping many per-individual iterators made the
+    # iteration state heap-allocated
+    nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
+    Folds.mapreduce(make_tuple_reducer(+), 1:n_indiv_batch, executor; init) do i
+        cl((helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i], i))
+    end
 end
 
 function set_∂elbo_∂logσ_ζP!(∂elbo_∂logσ_ζP::AbstractVector{T}, ::Union{NegElbo,NegElboFixϕgμI}) where T

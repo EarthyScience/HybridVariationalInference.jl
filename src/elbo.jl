@@ -609,7 +609,7 @@ rng::AbstractRNG, prob::AbstractHybridProblem; scenario=Val(()),
     dl = get_hybridproblem_train_dataloader(prob; scenario)
     dl_dev = gdev_hybridproblem_dataloader(dl; gdevs)
     xM_dl, xP_dl = dl_dev.data[1:2]
-    itrain_sites = dl_dev.data[5]
+    itrain_sites = dl_dev.data[6]
     ii_sites = map(x -> findfirst(==(x), itrain_sites), itrain_sites)
     frac_cluster = frac_cluster_all[ii_sites]
     xP = xP_dl[:,ii_sites]

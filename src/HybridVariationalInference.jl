@@ -104,6 +104,7 @@ export AbstractPBMApplicator, NullPBMApplicator
 export PBMPopulationApplicator
 export AbstractPBMApplicatorSpec, PBMPopulationAppSpec, get_PBModelApplicator
 export apply_model!, apply_model
+export is_xP_finite
 include("PBMApplicator.jl")
 
 # export AbstractGPUDataHandler, NullGPUDataHandler, get_default_GPUHandler

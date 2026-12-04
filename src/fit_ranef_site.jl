@@ -2,8 +2,8 @@
 Loss function for random effects, given fixed ζ.
 """
 function get_loss_ran_tr_f(rng, prob, itrain_site; scenario = Val((:default,)),
-    train_data = NamedTuple{(:xM, :xP, :y, :y_unc, :itrain_site)}(
-        get_hybridproblem_train_dataloader(prob; scenario).data[:]),
+    train_data = NamedTuple{(:xM, :xP, :y, :y_unc, :datarow_valid, :itrain_site)}(
+        get_hybridproblem_train_dataloader(prob; scenario).data),
     is_omit_priors::Val{omit_priors} = Val(false),        
     frac_cluster = 1.0
     ) where omit_priors

@@ -65,12 +65,16 @@ function create_problem(; scenario)
     i_indiv_train = zeros(n_indiv)
     i_indiv_train[iall_indiv_test] .= 1:length(iall_indiv_test)
     iall = vcat(iall_indiv_train, iall_indiv_test)
+    datarow_valid = is_xP_finite(xP)
     test_data = (; xM = xM[:, iall_indiv_test], xP = xP[:, iall_indiv_test], y_o = y_o[:, iall_indiv_test],
-        y_unc = y_unc[:, iall_indiv_test], i_indiv_train = zeros(Int, length(iall_indiv_test)))
+        y_unc = y_unc[:, iall_indiv_test], datarow_valid = datarow_valid[:, iall_indiv_test], 
+        i_indiv_train = zeros(Int, length(iall_indiv_test)))
     train_data = (; xM = xM[:, iall_indiv_train], xP = xP[:, iall_indiv_train], y_o = y_o[:, iall_indiv_train],
-        y_unc = y_unc[:, iall_indiv_train], i_indiv_train = 1:length(iall_indiv_train))
+        y_unc = y_unc[:, iall_indiv_train], datarow_valid = datarow_valid[:, iall_indiv_train], 
+        i_indiv_train = 1:length(iall_indiv_train))
     train_dataloader = MLUtils.DataLoader(
-        (train_data.xM, train_data.xP, train_data.y_o, train_data.y_unc, train_data.i_indiv_train),
+        (train_data.xM, train_data.xP, train_data.y_o, train_data.y_unc, train_data.datarow_valid, 
+        train_data.i_indiv_train),
         batchsize = n_batch, partial = false, shuffle=true)
     σ_o = exp.(y_unc[:, 1] / 2)
     # assign the train_loader, otherwise it each time creates another version of synthetic data
@@ -579,7 +583,7 @@ n_threads = min(16, Threads.nthreads())
 function create_helper(;
     diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(12),
     use_diff_cache::Val{use_dc} = Val(true)
-) where {chunk, use_dc}
+    ) where {chunk, use_dc}
     θsP = Matrix{Float64}(undef, size(θP_true,1), 1)
     θsMs = Array{Float64}(undef, size(θMs_true,1), 1, size(θMs_true,2))
     y_pred = Array{Float64}(undef, n_obs, 1, n_indiv_all)
@@ -991,8 +995,8 @@ function compare_ζcorrection(rng_seed = 118)
         # hvi_batchall = Val((:allsites,)),
         hvi_batch10th_covar = Val((:covarK2,)),
         hvi_batch10th_covar2 = Val((:covarK2, :init2,)),
-        # hvi_batch10th = Val(()),
-        # hvi_neglectcor = Val((:neglect_cor,)),
+        hvi_batch10th = Val(()),
+        hvi_neglectcor = Val((:neglect_cor,)),
         )
     combine_scenarios = (scenario::Val{scen}, hvi_scenario::Val{hvi_scen}) where {scen, hvi_scen} = Val((scen..., hvi_scen...))
     scenarios = map(s -> @inferred(combine_scenarios(scenario, s)), hvi_scenarios) 

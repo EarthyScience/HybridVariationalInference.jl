@@ -39,7 +39,7 @@ n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob0_; scenario)
 itrain_sites = 1:n_site
 n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob0_; scenario)
 train_dataloader = MLUtils.DataLoader(
-    (xM, xP, y_o, y_unc, 1:n_site);
+    (xM, xP, y_o, y_unc, is_xP_finite(xP), 1:n_site);
     batchsize = n_batch, partial = false)
 σ_o = exp.(y_unc[:, 1] / 2)
 # assign the train_loader, otherwise it each time creates another version of synthetic data
