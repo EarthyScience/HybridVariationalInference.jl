@@ -136,9 +136,8 @@ function HVI.get_hybridproblem_MLapplicator(
     (; transM) = get_hybridproblem_transforms(prob; scenario)
     lowers, uppers = HVI.get_quantile_transformed(priors, transM)
     #n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
-    approx = get_hybridproblem_HVIApproximation(prob; scenario)
-    range_scaled = if approx isa AbstractMeanScalingHVIApproximation
-    #range_scaled = if any((:scalingall, :clustered_sites, :clustered_sites2, :uniscaling) .∈ Ref(scen))
+    approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
+    range_scaled = if approx_spec isa MeanUniScalingHVIApproxSpec
         # TODO make this dependent on approx
         1:length(θM)
     else
@@ -334,20 +333,20 @@ function HVI.get_hybridproblem_penalty_computer(prob::DoubleMMCase; scenario = (
     ZeroPenaltyComputer()
 end
 
-function HVI.get_hybridproblem_HVIApproximation(prob::DoubleMMCase; scenario::Val{scen}) where {scen}
-    approx = if any((:scalingall,:clustered_sites,:clustered_sites2) .∈ Ref(scen))
-        (;θP, θM)  = get_hybridproblem_par_templates(prob; scenario)
-        FT = eltype(θM)
-        block_ends = [length(θM)]
-        MeanScalingHVIApproximation(block_ends, FT(2) .* log.(FT(0.1) .* θM[block_ends]))
-    elseif (:sepvar ∈ scen) 
-        MeanVarSepHVIApproximation() 
-    elseif (:uniscaling ∈ scen) 
-        MeanUniScalingHVIApproximation(log(0.1)) 
-    else
-        MeanHVIApproximationMat()
-    end
-end
+# function HVI.get_hybridproblem_HVIApproximation(prob::DoubleMMCase; scenario::Val{scen}) where {scen}
+#     approx = if any((:scalingall,:clustered_sites,:clustered_sites2) .∈ Ref(scen))
+#         (;θP, θM)  = get_hybridproblem_par_templates(prob; scenario)
+#         FT = eltype(θM)
+#         block_ends = [length(θM)]
+#         MeanScalingHVIApproximation(block_ends, FT(2) .* log.(FT(0.1) .* θM[block_ends]))
+#     elseif (:sepvar ∈ scen) 
+#         MeanVarSepHVIApproximation() 
+#     elseif (:uniscaling ∈ scen) 
+#         MeanUniScalingHVIApproximation(log(0.1)) 
+#     else
+#         MeanHVIApproximationMat()
+#     end
+# end
 
 function HVI.get_hybridproblem_HVIApproxSpec(prob::DoubleMMCase; scenario::Val{scen}) where {scen}
     approx = if (:uniscaling ∈ scen) 

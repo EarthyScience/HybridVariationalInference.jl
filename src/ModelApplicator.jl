@@ -82,8 +82,8 @@ function get_numberof_inputs_outputs(prob; scenario)
     n_input = n_covar + n_pbm_covars
     (;θM) = get_hybridproblem_par_templates(prob; scenario)
     #n_out = length(θM)
-    approx = get_hybridproblem_HVIApproximation(prob; scenario)
-    n_output = get_numberof_MLinputs(approx, θM)
+    approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
+    n_output = get_numberof_MLinputs(approx_spec, θM)
     (;n_input, n_output)
 end
 

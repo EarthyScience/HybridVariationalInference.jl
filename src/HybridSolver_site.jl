@@ -28,7 +28,7 @@ end
 function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver::HybridSolverSite{NMC_ELBO,NMCT_ELBO},
     loss_mode::AbstractElboLossMode = NegElbo(); 
     scenario=Val(()), 
-    ϕ0c=get_get_hybridproblem_initial_ϕc(prob; scenario),
+    ϕ0c=get_hybridproblem_initial_ϕc(prob; scenario),
     epochs,
     epochs_callback = max(1, floor(Int, epochs/10)),
     show_train_loss::Val{TRAIN} = Val(false),
@@ -199,7 +199,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
 end
 
 function prepare_elbo_helpers(prob::AbstractHybridProblem; scenario=(), 
-    ϕc=get_get_hybridproblem_initial_ϕc(prob; scenario),    
+    ϕc=get_hybridproblem_initial_ϕc(prob; scenario),    
     y_o, n_MC=3, kwargs...)
     par_templates = get_hybridproblem_par_templates(prob; scenario)
     n_θP = length(par_templates.θP)

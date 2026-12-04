@@ -48,7 +48,7 @@ scen = CP._val_value(scenario)
     (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,) = gen_hybridproblem_synthetic(rng, prob0; scenario);
     i_indiv_batch = 10 .+ (1:n_indiv_batch)
 
-    (;ϕqP, ϕqI) = CP.get_get_hybridproblem_initial_ϕc(prob0; scenario)
+    (;ϕqP, ϕqI) = CP.get_hybridproblem_initial_ϕc(prob0; scenario)
     g, ϕg = get_hybridproblem_MLapplicator(prob0; scenario)
     ϕc = (; ϕg=CA.getdata(ϕg), ϕqP=ϕqP, ϕqI=ϕqI)
 
@@ -194,7 +194,7 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
     # res = CommonSolve.solve(prob_syn, solver, CP.NegLogDensity(), (;); scenario, 
     #     epochs=0,  );
     # ϕ0c = res.ϕc
-    ϕ0c = get_get_hybridproblem_initial_ϕc(prob; scenario)
+    ϕ0c = get_hybridproblem_initial_ϕc(prob; scenario)
     ϕ0c.ϕqP.μζP .+= log(0.8)  # start from 90%
     exp.(ϕ0c.ϕqP.μζP) # updated during solve
     # @usingany Cthulhu

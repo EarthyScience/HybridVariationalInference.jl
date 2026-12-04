@@ -125,15 +125,13 @@ export AbstractHybridProblem, AbstractPenaltyComputer, CustomPenaltyComputer,
         get_hybridproblem_priors,
         get_hybridproblem_pbmpar_covars,
         get_hybridproblem_ranef,
-        get_get_hybridproblem_initial_ϕc,
-       gen_cov_pred,
-       construct_dataloader_from_synthetic,
-       gdev_hybridproblem_dataloader, gdev_hybridproblem_data,
-       get_hybridproblem_HVIApproximation,
+        get_hybridproblem_initial_ϕc,
+        gen_cov_pred,
+        construct_dataloader_from_synthetic,
+        gdev_hybridproblem_dataloader, gdev_hybridproblem_data,
         get_hybridproblem_HVIApproxSpec,       
-       setup_PBMpar_interpreter,
-       get_gdev_MP,
-       init_hybrid_ϕq       
+        get_gdev_MP,
+        init_hybrid_ϕq       
 include("AbstractHybridProblem.jl")
 
 export HybridProblem

@@ -211,7 +211,7 @@ function gen_hybridproblem_synthetic end
 """
     get_hybridproblem_float_type(::AbstractHybridProblem; scenario)
 
-Determine the FloatType for given Case and scenario, defaults to Float32
+Determine the FloatType for given problem, defaults eltype of θM parameter template
 """
 function get_hybridproblem_float_type(prob::AbstractHybridProblem; scenario)
     return eltype(get_hybridproblem_par_templates(prob; scenario).θM)
@@ -362,20 +362,6 @@ function get_hybridproblem_cor_ends(prob::AbstractHybridProblem; scenario = ())
     (P = [length(pt.θP)], M = [length(pt.θM)])
 end
 
-
-function setup_PBMpar_interpreter(θP, θM, θall = vcat(θP, θM))
-    keys_fixed = ((k for k in keys(θall) if (k ∉ keys(θP)) & (k ∉ keys(θM)))...,)
-    θFix = θall[keys_fixed]
-    intθ = ComponentArrayInterpreter(flatten1(CA.ComponentVector(; θP, θM, θFix)))
-    intθ, θFix
-end
-
-"""
-    get_hybridproblem_HVIApproximation(::AbstractHybridProblem; scenario)
-
-Return a AbstractHVIApproximation that should be used with this problem
-"""
-function get_hybridproblem_HVIApproximation end
 """
     get_hybridproblem_ranef(::AbstractHybridProblem; scenario)      
 
@@ -391,7 +377,7 @@ end
 
 Return a NamedTuple of ComponentVectors of initial parameters for given problem
 """
-function get_get_hybridproblem_initial_ϕc(prob::AbstractHybridProblem; scenario=(), n_MC=3)
+function get_hybridproblem_initial_ϕc(prob::AbstractHybridProblem; scenario=(), n_MC=3)
     par_templates = get_hybridproblem_par_templates(prob; scenario)
     (; transM, transP) = get_hybridproblem_transforms(prob; scenario)
     cor_ends = get_hybridproblem_cor_ends(prob; scenario)
