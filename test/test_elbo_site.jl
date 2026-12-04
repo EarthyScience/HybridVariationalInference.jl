@@ -187,7 +187,9 @@ import ForwardDiff
 
     # preallocate helpers and shadows
     rnormPM = CP.prepare_rnorm(ϕqP; n_θP, n_θM, n_MC, n_indiv = n_indiv_batch)
+    CP.randnPM!(rng, rnormPM)
     rnormPM_point = CP.prepare_rnorm(ϕqP; n_θP, n_θM, n_MC=1, n_indiv = n_indiv_batch)
+    CP.randnPM!(rng, rnormPM_point)
     # size(rnormPM.P)
     approx_spec = CP.DiagonalHVIApproxSpec()
     approx = get_HVIApproximation(approx_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIc1)
@@ -478,6 +480,12 @@ end
     θsP_  = view(inputs, Val(:θsP))
     dϕmvecs = gradh2.dϕmvecs
     dθsP = gradh2.dθsP
+    # need to set θsP_ and ϕqIc_ in hw_channel to pass to 
+    CP.with_each_channel_element(gradh2.hw_channel) do hwi_tup
+        hwi, _ = hwi_tup
+        copyto!(subarray(hwi.θsP_ϕm_ϕqI_vv,Val(1)), θsP_)
+        copyto!(subarray(hwi.θsP_ϕm_ϕqI_vv,Val(3)), CA.getdata(ϕqIc_))
+    end
     cl = HVI.ForwardDiffGradNelboiZCl(
         approx, ϕqIc, gradh2.dϕmvecs, gradh2.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_ind1)), nljoint_args_fix, n_indiv_batch, loss_mode, n_MC_val)    

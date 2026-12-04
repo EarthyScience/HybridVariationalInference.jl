@@ -79,7 +79,7 @@ function neg_elbo_sites!(
     keys_nljoint_args_indi_val = Val(keys(nljoint_args_inds))
     n_indiv_batch = size(h.ϕms,2)
 
-    # closure with approx, transM, and kwargs
+    # closure with θsP, n_indiv_batch, approx, transM
     function compute_nelboi_z_cl!(hi, rnormM, nljoint_args_indi_tup, ϕm) 
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
         nljoint_args_indi = name_tuple(nljoint_args_indi_tup, keys_nljoint_args_indi_val)
@@ -614,6 +614,10 @@ function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}) where T
         pred .+= (xPc ./ xPc) .* T(3) .* θb'
     end
     pred ./= n_obs
+    if !all(isfinite, pred)
+        @info "encountered nonfinite predictions in fθpop_dummy1!"
+        error()
+    end
     pred
 end
 
