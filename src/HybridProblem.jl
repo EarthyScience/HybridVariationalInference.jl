@@ -76,40 +76,6 @@ struct HybridProblem <: AbstractHybridProblem
     end
 end
 
-# """
-#     init_hybrid_ϕq(θP, θM, transP; cor_ends, n_indiv)
-
-# Initialize the non-ML parameter vector.    
-# """
-# function init_hybrid_ϕq(
-#     approx::AbstractHVIApproximation,
-#     θP::CA.ComponentVector,
-#     θM::CA.ComponentVector,
-#     transP::Stacked,
-#     cor_ends::NamedTuple = (P = [length(θP)], M = [length(θM)]);
-#     n_indiv::Integer,
-#     # need dummy, so that ϕq.ranef is a ComponentVector rather than plain Array
-#     ϕq_ranef::CA.ComponentVector = CA.ComponentVector{eltype(θM)}(dummy=θM[1:0]),
-#     kwargs...,
-# )
-#     FT = promote_type(eltype(θP), eltype(θM))
-#     (;ϕqc, approx) = init_hybrid_ϕunc(approx, cor_ends, zero(FT); θM, n_indiv, kwargs...)
-#     ϕqc = CA.ComponentVector(ϕqc; ranef = ϕq_ranef)
-#     ϕqP = update_μP_by_θP(ϕqc, θP, transP)
-#     (;ϕqc = ϕqP, approx)
-# end
-
-
-# """
-#     create_ϕq(θP, ϕunc, transP::Stacked)
-
-# Add information on μP to ϕunc.
-# """
-# function update_μP_by_θP(ϕq::CA.ComponentVector, θP::CA.ComponentVector, transP::Stacked)
-#     μP = inverse(transP)(θP)
-#     ϕq = CA.ComponentVector(ϕq; μP)
-# end
-
 """
     HybridProblem(prob::AbstractHybridProblem; scenario = ()
 

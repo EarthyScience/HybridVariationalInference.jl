@@ -79,6 +79,7 @@ function grad_neg_elbo_sites(
     # in sync with neg_elbo_sites!
     ϕms_buf = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
         h.ϕms : h.ϕms_mcs
+    # TODO function barrier
     # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
     # ϕms_buffer_key = :ϕms 
@@ -192,6 +193,11 @@ function grad_neg_elbo_sites(
     end
     # need same names as in ϕ for Optimizer
     if !all(isfinite.(gradh.dϕg)) || !all(isfinite.(gradh.dϕqPc)) || !all(isfinite.(gradh.dϕqIc)) 
+        neg_elbo_sites!(h, loss_mode, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
+        @show ∂elbo_∂θP
+        @show ∂elbo_∂ϕqm[:,1:3]
+        @show gradh.dϕqIc
+        @show gradh.dϕqPc
         error("encountered noninfite gradient")
     end
     NamedTuple{keys(ϕ)}((gradh.dϕg, gradh.dϕqPc, gradh.dϕqIc, )), gradh

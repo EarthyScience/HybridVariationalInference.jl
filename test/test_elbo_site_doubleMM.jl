@@ -35,7 +35,9 @@ prob0 = DoubleMM.DoubleMMCase()
 #scenario = Val((:use_Lux,:useSitePBM,:uniscaling,:use_rangescaling)) # omit covars, rangescaling
 #scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling)) 
 #scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0)) # MCMC also goes away from truth including r0
-scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,:covarK2)) 
+scenario_base = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,:covarK2)) 
+scenario = scenario_base
+scen = CP._val_value(scenario)
 
 #-------------------------------------------------------------
 @testset "grad_neg_elbo_sites" begin
@@ -168,7 +170,8 @@ end
     # dϕ.ϕqP
 end
 
-@testset "HybridSolverSite" begin
+function test_scen(sceanrio::Val{scen}; call_only = false) where scen
+    # call_only = false
     # in order to test inversion, set the dataloader to the synthetic data
     rng1 = rng = StableRNG(111)
     local xM, xP, y_o, y_unc, θP_true, θMs_true, y_true
@@ -198,9 +201,9 @@ end
     # first point estimate
     rng = StableRNG(1234)
     res = CommonSolve.solve(rng, prob, solver, CP.NegLogDensity(); ϕ0c, scenario, 
-        epochs=6_000,
+        epochs=call_only ? 1 : 6_000,
         #show_train_loss = Val(true)
-        patience = 50,
+        patience = call_only ? 1 : 50,
         );
     @inferred first(CommonSolve.solve(rng, prob, solver, CP.NegLogDensity(); ϕ0c= res.ϕc, scenario, 
         epochs=1,
@@ -218,9 +221,10 @@ end
     res.h0.exp_ladJacTP[] * n_indiv_train
     sum(hi -> hi.exp_ladJacTM[], res.h0.helpers_indiv)
 
-
-    @test hp.θsP[:,1] ≈ θP_true atol=0.05
-    @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
+    if !call_only
+        @test hp.θsP[:,1] ≈ θP_true atol=0.05
+        @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
+    end
     #hi_agg.θsM .- θMs_true
     () -> begin
         scatterplot(θMs_true[1,:], hi_agg.θsM[1,:])
@@ -256,9 +260,9 @@ end
     ϕ0c = res.ϕc
     ϕ0c.ϕqP
     res_elbo = CommonSolve.solve(rng, prob, solver, CP.NegElbo(); ϕ0c, scenario, 
-        epochs=4_000,
+        epochs=call_only ? 1 : 4_000,
         #show_train_loss = Val(true)
-        patience = 50,
+        patience = call_only ? 1 : 50,
         );
     res_elbo.ϕc.ϕqP
     exp.(res_elbo.ϕc.ϕqP.μζP) # ok before
@@ -270,16 +274,18 @@ end
     hi_agg_stat.θsM[1,:,1]
     hp = map(x -> x[:,Val(:mean)], hp_stat)
     hi_agg = map(x -> x[:,Val(:mean),:], hi_agg_stat)
-    @test hp.θsP ≈ θP_true atol=0.2
-    @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
-    hi_std = map(x -> x[:,Val(:std),:], hi_agg_stat)
-    hi_std.θsM[:,1]  # indiv_1
-    hi_std.θsM[:,2]  # indiv_2  same magnitude
-    hi_agg.θsM[:,1]  
-    hi_agg.θsM[:,2]  
-    # TODO test changed uncertainty and correlation
-    @test res_elbo.ϕc.ϕqP.logσ_ζP != ϕ0c.ϕqP.logσ_ζP
-    hcat(exp.(res_elbo.ϕc.ϕqP.logσ_ζP),exp.(ϕ0c.ϕqP.logσ_ζP))
+    if !call_only 
+        @test hp.θsP ≈ θP_true atol=0.2
+        @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
+        hi_std = map(x -> x[:,Val(:std),:], hi_agg_stat)
+        hi_std.θsM[:,1]  # indiv_1
+        hi_std.θsM[:,2]  # indiv_2  same magnitude
+        hi_agg.θsM[:,1]  
+        hi_agg.θsM[:,2]  
+        # TODO test changed uncertainty and correlation
+        @test res_elbo.ϕc.ϕqP.logσ_ζP != ϕ0c.ϕqP.logσ_ζP
+        hcat(exp.(res_elbo.ϕc.ϕqP.logσ_ζP),exp.(ϕ0c.ϕqP.logσ_ζP))
+    end
     # code tied to UniScalingApprox
     # hcat(exp.(res_elbo.ϕc.ϕqI.logσ_ζI_base .+ vcat(one(eltype(ϕ0c[1])),res_elbo.ϕc.ϕqI.logσ_ζI_offsets)), 
     #     exp.(ϕ0c.ϕqI.logσ_ζI_base .+ vcat(one(eltype(ϕ0c[1])),ϕ0c.ϕqI.logσ_ζI_offsets)))
@@ -302,6 +308,18 @@ end
     # histogram(vec(pred_sd))
     exp(y_unc[1]/2) # will be larger than prediction uncertainty
  end
+
+@testset "HybridSolverSite" begin
+    scenario = scenario_base
+    #scenario = Val((HVI._val_value(scenario_base)..., :driverNAN,))
+    #scenario = Val((setdiff(HVI._val_value(scenario_base), (:covarK2,))..., :no_globals))
+    test_scen(scenario; call_only = false)
+end
+
+# other scenarios in test_missingdriver.jl
+
+
+
 
 
 

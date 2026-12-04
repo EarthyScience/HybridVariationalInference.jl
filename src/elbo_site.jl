@@ -105,6 +105,12 @@ function neg_elbo_sites!(
     #     elbo_z - exp_ladJacTP - sum_logσ_ζP
     # end
     elbo =  elbo_z - exp_ladJacTP - sum_logσ_ζP
+    if !isfinite(elbo)
+        @info "encountered noninfite gradient during primal computation"
+        #Main.@infiltrate_main
+        error()
+    end
+    elbo
 end
 
 function _mapreduce_nelboi_z(f, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray)
@@ -193,6 +199,12 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     # else
     #     n_indiv_train/n_indiv_batch * (exp_nL - exp_ladJacTM - sum_logσ_ζM)
     # end
+    if !isfinite(nelboi_z)
+        @info "encountered noninfite gradient during primal computation of indiv $n_indiv_train"
+        #Main.@infiltrate_main
+        error()
+    end
+    nelboi_z
 end
 
 @inline function set_ζsM!(ζsM, logσ_ζM, ::Union{NegElbo,NegElboFixϕgμI}, approx, rnormM, ϕqIc, ϕm, cor_endsM, sample_buffers)
@@ -568,6 +580,14 @@ function exp_nLi!(
     nL_reg = sum(y_pred) / n_MC
     nL = fLogLik(y_pred, y_o, y_unc, hi.y_buffer) / n_MC
     # nL = (5 * sum(θsP) + 3 * sum(θsM)) / n_MC
+    if !isfinite(nL)
+        @info "encountered noninfite logLik during primal computation of indiv $(nljoint_args_indi.i_indiv_train)"
+        @show y_pred
+        @show y_o
+        #Main.@infiltrate_main
+        error()
+    end
+
     (; nL,)
     # loss_comps = neg_elbo_ζtf(
     #     ζsP_cpu[:,1:n_MC], ζsMs_tr_cpu[:,:,1:n_MC], σ, f, py, xP, y_ob, y_unc;
