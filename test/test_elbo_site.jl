@@ -144,7 +144,7 @@ import ForwardDiff
         
     nljoint_args_fix =(;
          f! = pbm, 
-         fLogLik = HVI.fLogLik_dummy,
+         fLogLik! = HVI.fLogLik_dummy!,
          #ax_θP = CA.getaxes(θP_tmplt)[1],
          #axθM = CA.getaxes(θM_tmplt)[1], 
          )

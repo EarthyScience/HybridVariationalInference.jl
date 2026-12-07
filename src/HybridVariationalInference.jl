@@ -150,7 +150,7 @@ include("util_ca.jl")
 # export ones_similar_x
 # include("util_gpu.jl")
 
-export neg_logden_indep_normal, neg_logden_indep_normal_sum, entropy_MvNormal
+export neg_logden_indep_normal, neg_logden_indep_normal!, entropy_MvNormal
 include("logden_normal.jl")
 
 export get_ca_starts, get_ca_ends, get_cor_count

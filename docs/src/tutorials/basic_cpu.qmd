@@ -92,14 +92,14 @@ The user specifies a function of the negative log-Likelihood
 `neg_logden(obs, pred, uncertainty_parameters)`,
 where all of the parameters are arrays with columns for sites.
 
-Here, we use the [`neg_logden_indep_normal_sum`](@ref) function 
+Here, we use the [`neg_logden_indep_normal!`](@ref) function 
 that assumed observations to be distributed independently
 normal around a true value.
 The provided `y_unc` uncertainty parameters, here, corresponds to 
 `logσ2`, denoting the log of the variance parameter of the normal distribution.
 
 ```{julia}
-py = neg_logden_indep_normal_sum
+py = neg_logden_indep_normal!
 ```
 
 ## Global-Site, transformations, and priors 
@@ -208,7 +208,7 @@ This allows notation `x.S1` in the PBM above.
 
 The `y_unc` is the third argument to the likelihood function (after obs and pred) 
 and usually denotes some uncertainty of the observations. 
-With `neg_logden_indep_normal_sum`, used here, it denotes the logarihm of the variance, σ², of the observation error.
+With `neg_logden_indep_normal!`, used here, it denotes the logarihm of the variance, σ², of the observation error.
 
 ### Providing data in batches
 

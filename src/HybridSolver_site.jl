@@ -75,7 +75,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     pbm = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, Val(NMC), diffchunk)      
     nljoint_args_fix =(;
          f! = pbm, 
-         fLogLik = get_hybridproblem_neg_logden_obs(prob; scenario),
+         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
          )
     # test loss is evaluated with NMCT samples, requiring a pbm with NMCT columns
     pbm_test = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, Val(NMCT), diffchunk)
@@ -285,7 +285,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     pbm = get_PBModelApplicator(pbm_spec, par_templates.θP, Val(1), diffchunk)      
     nljoint_args_fix =(;
          f! = pbm, 
-         fLogLik = get_hybridproblem_neg_logden_obs(prob; scenario),
+         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
          )
     n_M = get_numberof_MLinputs(approx, par_templates.θM)
     n_cov = get_hybridproblem_n_covar(prob; scenario)
@@ -390,7 +390,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     pbm = get_PBModelApplicator(pbm_spec, par_templates.θP, Val(n_sample_pred), diffchunk)      
     nljoint_args_fix =(;
          f! = pbm, 
-         fLogLik = get_hybridproblem_neg_logden_obs(prob; scenario),
+         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
          )
     n_M = get_numberof_MLinputs(approx, par_templates.θM)
     n_cov = get_hybridproblem_n_covar(prob; scenario)

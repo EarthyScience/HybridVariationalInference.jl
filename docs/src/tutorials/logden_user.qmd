@@ -53,7 +53,7 @@ prob = probo_normal = load(fname, "probo");
 
 ## Write the LogLikelihood Function 
 
-The function signature corresponds to the one of [`neg_logden_indep_normal`](@ref).
+The function signature corresponds to the one of [`neg_logden_indep_normal!`](@ref).
 of signature
 
   `neg_log_den_user(y_pred, y_obs, y_unc; kwargs...)`

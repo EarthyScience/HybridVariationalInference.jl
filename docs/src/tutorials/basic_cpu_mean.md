@@ -63,14 +63,14 @@ The user specifies a function of the negative log-Likelihood
 `neg_logden(obs, pred, uncertainty_parameters)`,
 where all of the parameters are arrays with columns for sites.
 
-Here, we use the [`neg_logden_indep_normal`](@ref) function
+Here, we use the [`neg_logden_indep_normal!`](@ref) function
 that assumed observations to be distributed independently
 normal around a true value.
 The provided `y_unc` uncertainty parameters, here, corresponds to
 `logσ2`, denoting the log of the variance parameter of the normal distribution.
 
 ``` julia
-py = neg_logden_indep_normal
+py = neg_logden_indep_normal!
 ```
 
 ## Global-Site, transformations, and priors

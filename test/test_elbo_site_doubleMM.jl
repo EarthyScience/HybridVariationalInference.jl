@@ -60,7 +60,7 @@ scen = CP._val_value(scenario)
     pbm = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, n_MC_val, diffchunk)      
     nljoint_args_fix =(;
          f! = pbm, 
-         fLogLik = get_hybridproblem_neg_logden_obs(prob0; scenario),
+         fLogLik! = get_hybridproblem_neg_logden_obs(prob0; scenario),
          )
     # for point estimate construct a PBM applicator with n_MC_va = Val(1)
     # TODO PBModelApplicator for different nMC

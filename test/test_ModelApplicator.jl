@@ -4,7 +4,8 @@ using HybridVariationalInference: HybridVariationalInference as HVI
 using ComponentArrays: ComponentArrays as CA
 using StatsFuns
 using Distributions
-using MLDataDevices, CUDA, cuDNN, GPUArraysCore
+using MLDataDevices
+#using CUDA, cuDNN, GPUArraysCore
 
 gdev = gpu_device()
 cdev = cpu_device()

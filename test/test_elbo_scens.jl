@@ -81,12 +81,11 @@ end
     test_scen(scenario)
 end
 
-# @testset "HybridPointSolver driverNaN" begin
-#     scenario = Val((HVI._val_value(scenario_base)..., :driverNAN,))
-#     scenario = Val((setdiff(HVI._val_value(scenario_base), (:uniscaling,))..., :driverNAN,))
-
-#     test_scen(scenario)
-# end
+@testset "HybridPointSolver driverNaN" begin
+    scenario = Val((HVI._val_value(scenario_base)..., :driverNAN,))
+    #scenario = Val((setdiff(HVI._val_value(scenario_base), (:uniscaling,))..., :driverNAN,))
+    test_scen(scenario)
+end
 
 @testset "HybridPointSolver noglobals and no covarK2" begin
     # with no population parameters, cannot have covariates with population parameters

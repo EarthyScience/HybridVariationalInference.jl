@@ -54,7 +54,7 @@ const GROUP = get(ENV, "GROUP", "All") # defined in in CI.yml
                 @safetestset "cholesky_structure" include("test/test_cholesky_structure.jl")
                 @safetestset "Flux" include("test/test_Flux.jl")
                 @safetestset "Lux" include("test/test_Lux.jl")
-                @safetestset "missingdriver" include("test/test_missingdriver.jl")
+                @safetestset "elbo_scens" include("test/test_elbo_scens.jl")
 
                 @safetestset "BMApplicatorMC" include("test/test_PBMApplicatorMC.jl")
                 @safetestset "test_VcatVecViews" include("test/test_VcatVecViews.jl")
@@ -76,7 +76,7 @@ const GROUP = get(ENV, "GROUP", "All") # defined in in CI.yml
         @time @safetestset "test_cholesky_structure" include("test_cholesky_structure.jl")
         @time @safetestset "test_Flux" include("test_Flux.jl")
         @time @safetestset "test_Lux" include("test_Lux.jl")
-        @time @safetestset "test_missingdriver" include("test_missingdriver.jl")
+        @time @safetestset "test_elbo_scens" include("test_elbo_scens.jl")
 
         @time @safetestset "BMApplicatorMC" include("test_PBMApplicatorMC.jl")
         @time @safetestset "test_VcatVecViews" include("test_VcatVecViews.jl")

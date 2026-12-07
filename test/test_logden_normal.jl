@@ -26,15 +26,15 @@ using LinearAlgebra
     tmp = neg_logden_norm_l2(y, μ, logσ2)
     @test isapprox(tmp .- tmp[1], -dlogpdf)
 
-    # next test that the sum of neg_logden_norm_l2 corresponds to tested
-    res_vec = neg_logden_indep_normal(y, μ, logσ2)
-    @test res_vec ≈ sum(tmp)
+    # next test that neg_logden_norm_l2 corresponds to tested
+    res_vec = neg_logden_indep_normal(μ, y, logσ2)
+    @test res_vec ≈ tmp
 
     # test several columns
     μ3 = hcat(μ,μ,μ)
     y3 = hcat(y,y,y)
-    resm = neg_logden_indep_normal(y3, μ3, logσ2)
-    @test resm == [res_vec, res_vec, res_vec]
+    resm = neg_logden_indep_normal(μ3, y3, logσ2)
+    @test resm == repeat(res_vec, 1, 3)
 end;
 
 @testset "entropy_MvNormal" begin

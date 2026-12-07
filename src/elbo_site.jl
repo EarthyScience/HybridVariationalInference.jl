@@ -578,12 +578,13 @@ function exp_nLi!(
     (;xP, y_o, y_unc, datarow_valid, i_indiv_train) = nljoint_args_indi
     @assert size(y_o) == size(y_unc) == (n_obs,)
     @assert size(θsP,2) == size(θsM,2) == n_MC
-    (;f!,fLogLik) = nljoint_args_fix
+    (;f!,fLogLik!) = nljoint_args_fix
     #θsPc = CA.ComponentMatrix(θsP, axθP, CA.FlatAxis())
     #θsMc = CA.ComponentMatrix(θsM, axθM, CA.FlatAxis())
     apply_model!(y_pred, f!, θsP, θsM, xP, datarow_valid)
-    nL_reg = sum(y_pred) / n_MC
-    nL = fLogLik(y_pred, y_o, y_unc, hi.y_buffer) / n_MC
+    nLs = hi.y_buffer
+    fLogLik!(nLs, y_o, y_pred, y_unc, datarow_valid)
+    nL = sum(nLs) / n_MC
     # nL = (5 * sum(θsP) + 3 * sum(θsM)) / n_MC
     if !isfinite(nL)
         @info "encountered noninfite logLik during primal computation of indiv $(nljoint_args_indi.i_indiv_train)"
@@ -645,7 +646,13 @@ function fθpop_dummy2!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::Ab
     pred
 end
 
-function fLogLik_dummy(y_pred, y_o, y_unc, y_buffer=similar(y_pred))
-    sum(y_pred)
+function fLogLik_dummy!(
+    nLs::AbstractArray{TP,DP},
+    obs::AbstractArray{TO,DO}, 
+    μ::AbstractArray{TP,DP}, logσ2::AbstractArray, 
+    datarow_valid::AbstractArray{Bool,DO} = Trues(obs); 
+    ) where {TO, DO, TP, DP}
+    @assert size(nLs) == size(μ)
+    nLs .= ifelse.(datarow_valid .&& isfinite.(obs), μ, zero(promote_type(TO,TP)))
 end
 

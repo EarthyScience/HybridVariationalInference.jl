@@ -208,11 +208,11 @@ function HVI.get_hybridproblem_PBModelSpec(prob::DoubleMMCase; scenario::Val{sce
 end
 
 function HVI.get_hybridproblem_neg_logden_obs(::DoubleMMCase; scenario::Val{scen}) where scen
-    HVI.neg_logden_indep_normal_sum
+    HVI.neg_logden_indep_normal!
     # if (:usePopPBM ∈ scen)    
-    #     HVI.neg_logden_indep_normal_sum
+    #     HVI.neg_logden_indep_normal!
     # else
-    #     neg_logden_indep_normal
+    #     neg_logden_indep_normal!
     # end
 end
 
