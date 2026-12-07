@@ -231,14 +231,14 @@ function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode::NegElboFixϕ
     for k in axes(∂elbo_∂ϕqm, 1)
         if k ∈ loss_mode.i_fix
             # keep the penalty gradient, but use the ELBO cotangent at sites without fixed values
-            for (i, i_indiv) in enumerate(i_indiv_train)
-                iszero(i_indiv) || continue
-                # i: indiv (column) within the batch, i.e. last dimension of ∂elbo_∂ϕqm
+            for (i_inbatch, ii_indiv_train) in enumerate(i_indiv_train)
+                iszero(ii_indiv_train) || continue
+                # i_inbatch: indiv (column) within the batch, i.e. last dimension of ∂elbo_∂ϕqm
                 # k: fixed component (row) of the ML-model outputs, ϕm
                 # ∂elbo_∂ϕqm[:,:, i][k,:] -> ∂elbo_∂ϕqm[k,:, i]
                 #   if there are MC samples, they are in the second dimension
-                selectdim(selectdim(∂elbo_∂ϕqm, nd, i), 1, k) .= 
-                    selectdim(selectdim(dϕms, nd, i), 1, k)
+                selectdim(selectdim(∂elbo_∂ϕqm, nd, i_inbatch), 1, k) .= 
+                    selectdim(selectdim(dϕms, nd, i_inbatch), 1, k)
             end
         else
             selectdim(∂elbo_∂ϕqm, 1, k) .= selectdim(dϕms, 1, k)

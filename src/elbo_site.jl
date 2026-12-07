@@ -184,14 +184,14 @@ function fix_ϕms_μ!(ϕms::AbstractArray{T}, loss_mode::NegElboFixϕgμI{<:Abst
     n_MC = length(ϕms) ÷ (size(ϕms,1) * n_indiv_batch) # 1 for Matrix
     w = T(λ * n_indiv_train / (n_indiv_batch * n_MC))
     penalty = zero(T)
-    for (i_batch, i_site) in enumerate(i_indiv_train)
-        iszero(i_site) && continue # no fixed values for non-training sites
-        ϕmi = selectdim(ϕms, ndims(ϕms), i_batch) # n_M or n_M x n_MC
+    for (i, ii_indiv_train) in enumerate(i_indiv_train)
+        iszero(ii_indiv_train) && continue # no fixed values for non-training sites
+        ϕmi = selectdim(ϕms, ndims(ϕms), i) # n_M or n_M x n_MC
         for (j, k) in enumerate(i_fix)
-            ζk = T(ζ_fix[j, Int(i_site)])
+            ζk = T(ζ_fix[j, Int(ii_indiv_train)])
             ϕk = selectdim(ϕmi, 1, k)
             if !isnothing(∂ϕms)
-                selectdim(selectdim(∂ϕms, ndims(∂ϕms), i_batch), 1, k) .= w .* (ϕk .- ζk)
+                selectdim(selectdim(∂ϕms, ndims(∂ϕms), i), 1, k) .= w .* (ϕk .- ζk)
             end
             penalty += w/2 * sum(x -> abs2(x - ζk), ϕk)
             ϕk .= ζk
