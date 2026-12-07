@@ -1057,6 +1057,12 @@ function compare_ζcorrection(rng_seed = 118)
         );
         (; prob, res_elbo, df_hvi, df_hvi_test, res_point, res_elbo1)
     end;
+    () -> begin
+        fname_elbo = "intermediate/doubleMM_site_prob_elbo_dfs.jld2" # Uniform prior
+        jldsave(fname_elbo, false, IOStream; prob_elbo_dfs)
+        @info "saved prob_elbo_dfs to $fname_elbo"
+        prob_elbo_dfs = load(fname_elbo, "prob_elbo_dfs"; iotype = IOStream);
+    end
     probs = map(x -> x.prob, prob_elbo_dfs);
     res_elbos = map(x -> x.res_elbo, prob_elbo_dfs);
     () -> begin

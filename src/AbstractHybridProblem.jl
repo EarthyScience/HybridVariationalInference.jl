@@ -73,6 +73,16 @@ function (pc::AbstractPenaltyComputer)(args...; kwargs...)
     compute_penalty(pc, args...; kwargs...)   
 end
 
+struct ZeroPenaltyComputer <: AbstractPenaltyComputer end
+function compute_penalty(
+    ::ZeroPenaltyComputer,
+    y_pred::AbstractMatrix, addq_pred::AbstractMatrix, θMs_tr::AbstractMatrix, θP::AbstractVector, 
+    itrain_sites::AbstractVector,
+    ϕq::AbstractVector)
+    return (; penalty = fill(zero(eltype(θMs_tr)), size(θMs_tr,1)))
+end
+
+
 """
     reshape_penalty_matrix(penalty::NamedTuple{KEYS}) where KEYS
     reshape_penalty_matrix(penalty::ComponentVector{ET,KEYS}) where {ET,KEYS}
