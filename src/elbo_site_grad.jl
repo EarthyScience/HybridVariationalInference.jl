@@ -34,6 +34,7 @@
 #     dϕ, h
 # end
 
+
 function grad_neg_elbo_sites(
     elbo_helpers::NamedTuple,      # tuple of preallocated arrays
     grad_elbo_helpers::NamedTuple,  # tuple of preallocated arrays pullback closures
@@ -44,20 +45,11 @@ function grad_neg_elbo_sites(
     indiv_args::NamedTuple,
     nljoint_args_fix::NamedTuple;
     n_MC_val::Val{NMC_ELBO},     # need to pass by value for type inference on chunks
-    # approx::AbstractHVIApproximation,
-    # rnormPM::NamedTuple,          # tuple of random numbers
-    # ϕg::AbstractVector{TG}, ϕqP::AbstractVector{TF}, ϕqI::AbstractVector{TF}, g, 
-    # pbm_covar_indices::Union{Nothing,AbstractVector{<:Number}}, 
-    # args...;
-    # nljoint_args_inds,     # indices of sites in training set
-    # intϕqP, intϕqI,
-    # xM,
-    # cor_ends,
-    # transP::Stacked, transM::Stacked,
-    # is_testmode, 
-    n_workers = 1, # TODO compute from executor and Distributed.nworkers and nthreads,...
+    n_workers = 1, 
     executor::Transducers.Executor = Transducers.SequentialEx(),
 ) where NMC_ELBO
+    ϕms_buf = select_ϕms_buf(
+        elbo_helpers, loss_mode, sample_args.pbm_covar_indices)
     if loss_mode isa NegLogDensity 
         NMC = 1 
         n_MC_val = Val(1)
@@ -68,18 +60,12 @@ function grad_neg_elbo_sites(
     (;ϕg, ϕqP, ϕqI) = map(CA.getdata, ϕ)
     TF = eltype(ϕqP)
     (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
-    pbm_covar_indices = !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) ? nothing : pbm_covar_indices    
     @assert keys(indiv_args)[1] == :xM
     xM = indiv_args.xM; r2end = 2:length(indiv_args)
     nljoint_args_inds = NamedTuple{keys(indiv_args)[r2end]}(values(indiv_args)[r2end])
     use_ϕm_matrix = isnothing(pbm_covar_indices)
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
-    # select by literal field name (not by a runtime Symbol) to keep it type-stable,
-    # in sync with neg_elbo_sites!
-    ϕms_buf = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
-        h.ϕms : h.ϕms_mcs
-    # TODO function barrier
     # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
     # ϕms_buffer_key = :ϕms 
@@ -129,9 +115,15 @@ function grad_neg_elbo_sites(
         dθsP = zero(TF) .* SA.SVector{axis_length(ax_θP)*NMC}(h.θsP), )
     # a1_ = first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
     # Test.@inferred cl(a1_)
-    # function barrier: ϕms_buf is a Union{Matrix,Array3}, specialize on concrete type
-    res = _folds_mapreduce_nelboi_z(cl, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf, 
-        n_indiv_batch, executor, init)
+    ϕm_it = eachslice(ϕms_buf; dims = ndims(ϕms_buf))
+    # index-based rather than zip: zipping many per-individual iterators made the
+    # iteration state heap-allocated
+    nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
+    res = Folds.mapreduce(make_tuple_reducer(+), 1:n_indiv_batch, executor; init) do i
+        cl((h.helpers_indiv[i], rnormPM.M[i], map(it -> it[i], nljoint_its), ϕm_it[i], i))
+    end
+    # res = _folds_mapreduce_nelboi_z(cl, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf, 
+    #     n_indiv_batch, executor, init)
     # copy SharedArray into preallocated plain array for ∂elbo_∂θP
     ∂elbo_∂ϕqm = gradh.∂elbo_∂ϕqm 
     copyto!(∂elbo_∂ϕqm, gradh.dϕmvecs) # copy from shared array
@@ -203,16 +195,16 @@ function grad_neg_elbo_sites(
     NamedTuple{keys(ϕ)}((gradh.dϕg, gradh.dϕqPc, gradh.dϕqIc, )), gradh
 end
 
-function _folds_mapreduce_nelboi_z(cl, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray, 
-    n_indiv_batch, executor, init)
-    ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
-    # index-based rather than zip: zipping many per-individual iterators made the
-    # iteration state heap-allocated
-    nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
-    Folds.mapreduce(make_tuple_reducer(+), 1:n_indiv_batch, executor; init) do i
-        cl((helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i], i))
-    end
-end
+# function _folds_mapreduce_nelboi_z(cl, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray, 
+#     n_indiv_batch, executor, init)
+#     ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
+#     # index-based rather than zip: zipping many per-individual iterators made the
+#     # iteration state heap-allocated
+#     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
+#     Folds.mapreduce(make_tuple_reducer(+), 1:n_indiv_batch, executor; init) do i
+#         cl((helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i], i))
+#     end
+# end
 
 function set_∂elbo_∂logσ_ζP!(∂elbo_∂logσ_ζP::AbstractVector{T}, ::Union{NegElbo,NegElboFixϕgμI}) where T
     ∂elbo_∂logσ_ζP .= -one(T)  

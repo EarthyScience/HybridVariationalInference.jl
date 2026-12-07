@@ -94,7 +94,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
     # priorsM = Tuple(priors[k] for k in keys(par_templates.θM))
     pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
-    pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
+    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
         transP, transM, n_indiv_train)
@@ -297,7 +297,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     # priors = get_hybridproblem_priors(prob; scenario)
     # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
     # priorsM = Tuple(priors[k] for k in keys(par_templates.θM))
-    pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
+    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
         transP, transM, n_indiv_train)
@@ -402,7 +402,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     # priors = get_hybridproblem_priors(prob; scenario)
     # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
     # priorsM = Tuple(priors[k] for k in keys(par_templates.θM))
-    pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
+    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
         transP, transM, n_indiv_train)

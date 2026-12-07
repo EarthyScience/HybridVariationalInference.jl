@@ -33,8 +33,11 @@ function neg_elbo_sites!(
     rnormPM::NamedTuple,
     sample_args::NamedTuple,
     indiv_args::NamedTuple,
-    nljoint_args_fix::NamedTuple;
+    nljoint_args_fix::NamedTuple,
 ) 
+    # function barrier not necessary any more because type inferred if pbm_covar_indices is not changed
+    ϕms_buf = select_ϕms_buf(
+        elbo_helpers, loss_mode, sample_args.pbm_covar_indices)
     # for AD do not put it into closure
     h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms, xMP, dxMP
     (;ϕg, ϕqP, ϕqI) = ϕ
@@ -48,23 +51,14 @@ function neg_elbo_sites!(
     @assert size(rnormPM.M[1]) == (n_θM, n_MC)
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
-    pbm_covar_indices = !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) ? nothing : pbm_covar_indices
     #
     if length(h.μζP) != 0
         set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
-    # (n_M x n_sit)  or (n_M x n_MC x n_sit)    
-    # select by literal field name (not by a runtime Symbol) to keep it type-stable:
-    # h[key] infers as Any, causing dynamic dispatch that Enzyme cannot differentiate
-    ϕms_buf = (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
-        h.ϕms : h.ϕms_mcs
-    #ϕms_buffer_key = (isnothing(pbm_covar_indices)) ? :ϕms : :ϕms_mcs
     # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
     #   and remove pbm_covar_indices from g_apply
-    # ϕms_buffer_key = :ϕms 
-    #g_apply!(h[ϕms_buffer_key], ϕg, xM, h.ζsP, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
     g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     # using ShareAdd
@@ -91,7 +85,14 @@ function neg_elbo_sites!(
     #   https://docs.julialang.org/en/v1/stdlib/Distributed/#Distributed.@distributed
     #   https://github.com/SupaeroDataScience/DE/blob/main/notebooks/Introduction%20to%20MapReduce.ipynb
     # function barrier: ϕms_buf is a Union{Matrix,Array3}, specialize on concrete type
-    elbo_z = _mapreduce_nelboi_z(compute_nelboi_z_cl!, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf)
+    ϕm_it = eachslice(ϕms_buf; dims = ndims(ϕms_buf))
+    # index-based rather than zip: zipping many per-individual iterators made the
+    # iteration state heap-allocated
+    nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
+    elbo_z = mapreduce(+, eachindex(h.helpers_indiv)) do i
+        compute_nelboi_z_cl!(h.helpers_indiv[i], rnormPM.M[i], map(it -> it[i], nljoint_its), ϕm_it[i])
+    end
+    # elbo_z = _mapreduce_nelboi_z(compute_nelboi_z_cl!, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf)
     # E = sum(x -> x.E, res_site)
     # loglik = sum(x -> x.loglik, res_site)
     # costTrans = sum(x -> x.costTrans, res_site)
@@ -113,15 +114,37 @@ function neg_elbo_sites!(
     elbo
 end
 
-function _mapreduce_nelboi_z(f, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray)
-    ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
-    # index-based rather than zip: zipping many per-individual iterators made the
-    # iteration state heap-allocated
-    nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
-    mapreduce(+, eachindex(helpers_indiv)) do i
-        f(helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i])
+"""
+Select the ϕms buffer: a Matrix (n_M x n_indiv) or an Array (n_M x n_MC x n_indiv).
+Type-stable, because the type of pbm_covar_indices (Nothing or non-empty vector)
+is known at compile time. Errors on empty pbm_covar_indices; pass nothing instead.
+Shared by neg_elbo_sites! and grad_neg_elbo_sites to keep them in sync.
+"""
+function select_ϕms_buf(h::NamedTuple, loss_mode::AbstractElboLossMode, pbm_covar_indices)
+    if !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) 
+        error("Got an empty pbm_covar_indices argument. Provide either nothing or a non-empty indices.")
     end
+    (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
+        h.ϕms : h.ϕms_mcs
 end
+
+"""
+Indices of pbm_covars within θP_keys, or nothing for no pbm_covars,
+because select_ϕms_buf errors on empty indices.
+"""
+pbm_covar_indices_from(::Tuple{}, θP_keys) = nothing
+pbm_covar_indices_from(pbm_covars::NTuple{N,Symbol}, θP_keys) where N =
+    SA.SVector{N}(ntuple(i -> findfirst(==(pbm_covars[i]), θP_keys), Val(N)))
+
+# function _mapreduce_nelboi_z(f, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray)
+#     ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
+#     # index-based rather than zip: zipping many per-individual iterators made the
+#     # iteration state heap-allocated
+#     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
+#     mapreduce(+, eachindex(helpers_indiv)) do i
+#         f(helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i])
+#     end
+# end
 
 # to check the pullback of ζsP to μζP and ζsP_resid with Enzyme
 @inline function add_resids!(ζsP, μζP, ζsP_resid)

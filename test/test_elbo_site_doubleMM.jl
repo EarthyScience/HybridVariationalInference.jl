@@ -90,7 +90,7 @@ scen = CP._val_value(scenario)
     randn!(rng1, xM)
     indiv_args = indiv_args1
     pbm_covars = get_hybridproblem_pbmpar_covars(prob0; scenario)
-    pbm_covar_indices = SA.SVector{length(pbm_covars)}([findfirst(==(k), keys(par_templates.θP)) for k in pbm_covars])        
+    pbm_covar_indices = CP.pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
     intϕqP = get_concrete(ComponentArrayInterpreter(ϕqP))
     intϕqI = get_concrete(ComponentArrayInterpreter(ϕqI))
     cor_ends = get_hybridproblem_cor_ends(prob0; scenario)
