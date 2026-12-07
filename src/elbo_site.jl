@@ -13,9 +13,41 @@ abstract type AbstractElboLossMode end
 struct NegElbo <: AbstractElboLossMode end
 struct NegLogDensity <: AbstractElboLossMode end
 """
-Exluce ML-model, g, parameters from optimization to avoid overfitting
+    NegElboFixϕgμI()
+    NegElboFixϕgμI(ζm_fix::AbstractMatrix; λ = 1.0)
+
+Exclude the location outputs of the ML-model, g, from the ELBO optimization
+to avoid overfitting, while still calibrating its other outputs, such as
+uncertainty scaling of `MeanUniScalingHVIApproximation`.
+
+Without arguments, the cotangents of all location outputs, ϕm[1:n_θM], are set to zero.
+
+With `ζm_fix`, a matrix (up to n_M x n_indiv_train) at the scale of the ML-model 
+outputs, i.e. transformed (unconstrained) scale for the location components, 
+the outputs with finite values in `ζm_fix` are replaced by `ζm_fix`
+in the forward pass at each site (and each MC sample).
+Its columns correspond to the training sites, indexed by `i_indiv_train` provided
+by the dataloader. Each row must be either finite at all sites or NaN at all sites.
+Instead of the ELBO cotangent, the replaced outputs get the gradient of the penalty
+`λ/2 (ϕm[k] - ζm_fix[k,i])^2` (scaled to the number of training sites like the
+other terms), which pulls g towards `ζm_fix`.
+Outputs with non-finite (NaN) rows in `ζm_fix`, or beyond its rows,
+are calibrated as in `NegElbo`.
+Sites with `i_indiv_train` zero, such as test sites, are not modified.
 """
-struct NegElboFixϕgμI <: AbstractElboLossMode end
+struct NegElboFixϕgμI{IT,VT,FT} <: AbstractElboLossMode
+    i_fix::IT  # nothing or indices of fixed components within ϕm
+    ζ_fix::VT  # nothing or values of fixed components (n_fix x n_indiv_train)
+    λ::FT
+end
+NegElboFixϕgμI() = NegElboFixϕgμI(nothing, nothing, nothing)
+function NegElboFixϕgμI(ζm_fix::AbstractMatrix; λ = 1.0)
+    is_finite = isfinite.(ζm_fix)
+    i_fix = findall(all, eachrow(is_finite))
+    @assert all(k -> (k ∈ i_fix) || !any(view(is_finite, k, :)), axes(ζm_fix, 1)) (
+        "expected each row of ζm_fix to be either all finite or all NaN")
+    NegElboFixϕgμI(i_fix, Matrix(ζm_fix[i_fix, :]), λ)
+end
 """
 Sample ζP but do not add random noise to ζMs to aid fitting g for correlations
 """
@@ -59,7 +91,8 @@ function neg_elbo_sites!(
     # MAYBE implement global modifcation of mean individual parameters by covariates
     #   and only run the ML model for mean parameters
     #   and remove pbm_covar_indices from g_apply
-    g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer) 
+    g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer)
+    penalty_μfix = fix_ϕms_μ!(ϕms_buf, loss_mode, n_indiv_train, indiv_args.i_indiv_train)
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     # using ShareAdd
     # @usingany UnicodePlots
@@ -105,7 +138,7 @@ function neg_elbo_sites!(
     # else
     #     elbo_z - exp_ladJacTP - sum_logσ_ζP
     # end
-    elbo =  elbo_z - exp_ladJacTP - sum_logσ_ζP
+    elbo =  elbo_z - exp_ladJacTP - sum_logσ_ζP + penalty_μfix
     if !isfinite(elbo)
         @info "encountered noninfite gradient during primal computation"
         #Main.@infiltrate_main
@@ -124,8 +157,47 @@ function select_ϕms_buf(h::NamedTuple, loss_mode::AbstractElboLossMode, pbm_cov
     if !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) 
         error("Got an empty pbm_covar_indices argument. Provide either nothing or a non-empty indices.")
     end
-    (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity, NegElboFixϕgμI}) ? 
+    (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity}) ? 
         h.ϕms : h.ϕms_mcs
+end
+
+"""
+    fix_ϕms_μ!(ϕms, loss_mode, n_indiv_train, i_indiv_train, ∂ϕms = nothing)
+
+For `NegElboFixϕgμI(ζm_fix)`, replace the fixed components in the first
+dimension of ϕms (n_M x n_indiv or n_M x n_MC x n_indiv) by ζm_fix 
+(columns `i_indiv_train` of ζm_fix) and return
+the penalty λ/2 Σ (ϕm - ζm_fix)^2 of the original ML-model outputs,
+averaged across MC samples and scaled by n_indiv_train/n_indiv_batch.
+If `∂ϕms` is provided, store the gradient of the penalty into its fixed components.
+For other loss_modes, do nothing and return zero.
+"""
+fix_ϕms_μ!(ϕms::AbstractArray{T}, loss_mode::AbstractElboLossMode, n_indiv_train,
+    i_indiv_train, ∂ϕms = nothing) where T = zero(T)
+function fix_ϕms_μ!(ϕms::AbstractArray{T}, loss_mode::NegElboFixϕgμI{<:AbstractVector},
+    n_indiv_train, i_indiv_train, ∂ϕms = nothing) where T
+    (;i_fix, ζ_fix, λ) = loss_mode
+    n_M = size(ϕms,1)
+    @assert all(≤(n_M), i_fix) "expected fixed indices within 1:n_M=1:$n_M, but got $i_fix"
+    n_indiv_batch = size(ϕms, ndims(ϕms))
+    @assert length(i_indiv_train) == n_indiv_batch
+    n_MC = length(ϕms) ÷ (size(ϕms,1) * n_indiv_batch) # 1 for Matrix
+    w = T(λ * n_indiv_train / (n_indiv_batch * n_MC))
+    penalty = zero(T)
+    for (i_batch, i_site) in enumerate(i_indiv_train)
+        iszero(i_site) && continue # no fixed values for non-training sites
+        ϕmi = selectdim(ϕms, ndims(ϕms), i_batch) # n_M or n_M x n_MC
+        for (j, k) in enumerate(i_fix)
+            ζk = T(ζ_fix[j, Int(i_site)])
+            ϕk = selectdim(ϕmi, 1, k)
+            if !isnothing(∂ϕms)
+                selectdim(selectdim(∂ϕms, ndims(∂ϕms), i_batch), 1, k) .= w .* (ϕk .- ζk)
+            end
+            penalty += w/2 * sum(x -> abs2(x - ζk), ϕk)
+            ϕk .= ζk
+        end
+    end
+    penalty
 end
 
 """

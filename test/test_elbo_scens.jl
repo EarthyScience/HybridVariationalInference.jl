@@ -42,13 +42,19 @@ function test_scen(scenario, call_only = true)
         epochs = call_only ? 1 : 600, 
         patience = call_only ? 1 : 20);
     solver_elbo1 =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
-    res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(); 
+    # fix the location outputs of g to its predictions after the point fit at each training site
+    #    to avoid overfitting, keep fixed parameters some epoch before best (ϕc_old)
+    ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
+    @view(ζms_fix[(n_θM + 1):end,:]) .= eltype(ζms_fix)(NaN)
+    n_batch = size(first(get_hybridproblem_train_dataloader(prob))[1],2)
+    res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
         ϕ0c = res_point.ϕc_old, 
         epochs = call_only ? 1 : 1_000, 
         patience = call_only ? 1 : 200,);
-    # TODO implement fixing some ϕg while allowing for optimizing others
-    # TODO test prediction of μI stayed the same
-    # @assert res_elbo1.ϕc.ϕg == res_point.ϕc_old.ϕg
+    # the penalty keeps g's predictions of the fixed locations close to ζms_fix
+    ζms_elbo1 = HVI.predict_point_ML(prob, res_elbo1.ϕc; scenario)
+    @test isapprox(ζms_elbo1[1:length(pt.θM), :], ζms_fix; rtol = 0.05)
+    #scatterplot(ζms_elbo1[1,:], ζms_elbo1[end,:])
     solver_elbo =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.0001),
         n_MC_val = call_only ? Val(3) : Val(16), 
         n_MC_test_val = call_only ? Val(8) : Val(128) 
@@ -58,6 +64,8 @@ function test_scen(scenario, call_only = true)
         epochs = call_only ? 1 : 1_000, 
         patience = call_only ? 1 : 200,);
     #scatterplot(first.(res_elbo.loss_test_hist), last.(res_elbo.loss_test_hist))
+    ζms_elbo = HVI.predict_point_ML(prob, res_elbo.ϕc; scenario)
+    #scatterplot(ζms_elbo[1,:], ζms_elbo[end,:])
     @test all(map(x -> all(isfinite, x), res_elbo.ϕc))
 end
 

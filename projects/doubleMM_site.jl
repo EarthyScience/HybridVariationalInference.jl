@@ -20,7 +20,7 @@ using StatsBase
 #import MLDataDevices, CUDA, cuDNN, GPUArraysCore
 
 rng = StableRNG(115)
-scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,))  # without omit_r0 ambiguous K2 estimated to high
+#scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,))  # without omit_r0 ambiguous K2 estimated to high
 #scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,:covarK2))  # with allow corr population
 #scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:covarK2,:notomit_r0))  
 # prob = DoubleMM.DoubleMMCase()
@@ -36,7 +36,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:omit_r0,))  # without omi
 #scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:forthbatch,:omit_r0,:covarK2))  
 
 # using UniScaling
-#scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:uniscaling,:omit_r0,))  # without omit_r0 ambiguous K2 estimated to high
+scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:uniscaling,:omit_r0,))  # without omit_r0 ambiguous K2 estimated to high
 
 
 #------ setup synthetic data and training data loader
@@ -991,9 +991,9 @@ function compare_ζcorrection(rng_seed = 118)
     #
     # together with HVI
     hvi_scenarios = (
+        hvi_batch10th_covar = Val((:covarK2,)),
         hvi_batchall_covar = Val((:allsites, :covarK2)),
         # hvi_batchall = Val((:allsites,)),
-        hvi_batch10th_covar = Val((:covarK2,)),
         hvi_batch10th_covar2 = Val((:covarK2, :init2,)),
         hvi_batch10th = Val(()),
         hvi_neglectcor = Val((:neglect_cor,)),
@@ -1014,12 +1014,15 @@ function compare_ζcorrection(rng_seed = 118)
         res = res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = 20, p_old = 0.8);    
         # pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist[3:end]), Base.last.(res.loss_test_hist[3:end])); vline!(pl, [res.epoch_best, res.epoch_old] .- 3)
         # next fit the uncertainty, starting from some not overfitted value
+        ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
+        n_batch = size(first(get_hybridproblem_train_dataloader(prob))[1],2)
         res = res_elbo1 = interactive_elbo(rng1, prob; ϕ0c = res_point.ϕc_old, n_epoch=8_000, 
             patience = 50, η=0.001,
-            loss_mode = NegElboFixϕgμI(),
+            loss_mode = NegElboFixϕgμI(ζms_fix; λ = n_batch),
             );
         # pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist), Base.last.(res.loss_test_hist)); vline!(pl, [res.epoch_best, res.epoch_old])
-        @assert res_elbo1.ϕc.ϕg == res_point.ϕc_old.ϕg
+        ζms_elbo1 = HVI.predict_point_ML(prob, res_elbo1.ϕc; scenario)
+        @test isapprox(ζms_elbo1[1:length(pt.θM), :], ζms_fix; rtol = 0.05)
         # fit both together, with higher N_MC and lower learning rate
         res = res_elbo = interactive_elbo(rng1, prob; ϕ0c = res_elbo1.ϕc, n_epoch=8_000, 
             patience = 200, η=0.0001,
@@ -1028,8 +1031,8 @@ function compare_ζcorrection(rng_seed = 118)
             n_loss_smooth = 10,
             );
         #pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist), Base.last.(res.loss_test_hist)); vline!(pl, [res.epoch_best, res.epoch_old])
-
-        # scatterplot(Base.first.(res_elbo.loss_test_hist), Base.last.(res_elbo.loss_test_hist))
+        #ζms_elbo = HVI.predict_point_ML(prob, res_elbo.ϕc; scenario)
+        #scatterplot(ζms_elbo[1,:], ζms_elbo[end,:])
         # res_elbo.ϕc.ϕqP.μζP[1] = log.(2.0) # try setting to true value but goes back
         #res_elbo = interactive_elbo(ϕ0c = res_elbo.ϕc, n_epoch=400); # overfitting?
         #res_elbo = interactive_elbo(ϕ0c = res_elbo.ϕc, n_epoch=2_000); # overfitting?

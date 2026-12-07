@@ -242,7 +242,6 @@ function unshuffle_dataloader(dataloader_s::MLUtils.DataLoader)
         dataloader_s
     end
 end
-
 function predict_point(prob::AbstractHybridProblem, ϕc, data::Union{Tuple,NamedTuple};
     n_batch = size(data[1],2),
     kwargs...
@@ -335,7 +334,51 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     h0p[keys_predict_pop], hi_agg
 end
 
-function predict_stat(rng, prob::AbstractHybridProblem, ϕc; scenario=(), kwargs...) 
+"""
+    predict_point_ML(prob, ϕc; scenario, is_testmode = true)
+    predict_point_ML(prob, ϕc, data; scenario, n_batch, is_testmode = true)
+    predict_point_ML(prob, ϕc, dataloader; scenario, is_testmode = true)
+
+Predict the outputs of the ML model, g, with parameters `ϕc.ϕg`, i.e. a matrix
+(n_M x n_site) whose first n_θM rows are the locations of the site parameters, ζMs,
+at transformed scale.
+As with `NegLogDensity` and `NegElboFixϕgμI`, the inputs of PBM-parameter
+covariates are set to zero.
+
+Without `data` or `dataloader`, predict for all training sites, with columns
+corresponding to `i_indiv_train`, so that the result can be used as fixed target in
+`NegElboFixϕgμI`.
+"""
+function predict_point_ML(prob::AbstractHybridProblem, ϕc; scenario=Val(()), kwargs...)
+    # all training sites, rather than full batches that may omit a partial batch
+    data_s = get_hybridproblem_train_dataloader(prob; scenario).data
+    data = data_s isa WeightedObsView ? data_s.data : data_s
+    ϕms = predict_point_ML(prob, ϕc, data; scenario, kwargs...)
+    i_indiv_train = data[end]
+    @assert i_indiv_train == axes(ϕms, 2) "expected training data ordered by i_indiv_train"
+    ϕms
+end
+function predict_point_ML(prob::AbstractHybridProblem, ϕc, data::Union{Tuple,NamedTuple};
+    n_batch = size(data[1],2),
+    kwargs...
+)
+    dataloader = MLUtils.DataLoader(data; batchsize=n_batch, shuffle=false)
+    predict_point_ML(prob, ϕc, dataloader; kwargs...)
+end
+function predict_point_ML(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Val(()),
+    is_testmode = true,
+)
+    g, _ = get_hybridproblem_MLapplicator(prob; scenario)
+    n_covP = length(get_hybridproblem_pbmpar_covars(prob; scenario))
+    ϕg = CA.getdata(ϕc.ϕg)
+    mapreduce(hcat, dataloader) do data_batch
+        xM = first(data_batch)
+        xMP = vcat(xM, zeros(eltype(xM), n_covP, size(xM, 2)))
+        apply_model(g, xMP, ϕg; is_testmode)
+    end
+end
+
+function predict_stat(rng, prob::AbstractHybridProblem, ϕc; scenario=(), kwargs...)
     dataloader_s = get_hybridproblem_train_dataloader(prob; scenario)
     dataloader = unshuffle_dataloader(dataloader_s)
     predict_stat(rng, prob, ϕc, dataloader; scenario, kwargs...)

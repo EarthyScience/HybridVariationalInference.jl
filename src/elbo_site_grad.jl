@@ -93,6 +93,11 @@ function grad_neg_elbo_sites(
     end
     g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode) 
     @assert all(isfinite, ϕms_buf)
+    # replace fixed location components, and store the penalty gradient into their
+    # cotangents, which are kept by set_∂elbo_∂ϕqm! below
+    n_θM = axis_length(ax_θM)
+    fix_ϕms_μ!(ϕms_buf, loss_mode, n_indiv_train, indiv_args.i_indiv_train, 
+        gradh.∂elbo_∂ϕqm)
     ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     #
     # parallel ForwardDiffGradient through forwarddiff_grad_nelboi_z!
@@ -126,19 +131,7 @@ function grad_neg_elbo_sites(
     #     n_indiv_batch, executor, init)
     # copy SharedArray into preallocated plain array for ∂elbo_∂θP
     ∂elbo_∂ϕqm = gradh.∂elbo_∂ϕqm 
-    copyto!(∂elbo_∂ϕqm, gradh.dϕmvecs) # copy from shared array
-    # in order to fit uncertainty components without overfitting the locations by the g ML
-    #   model, provide a loss_mode where g is not optimized for location
-    #   i.e. where the cotangent of the outputs mu are set to zero (and do not propagate)
-    #   but other compoents of g, such as scaling uncertainty are still optimized
-    if loss_mode isa NegElboFixϕgμI
-        n_θI = axis_length(_val_value(nljoint_args_fix.f!.axθcomp)[2])
-        if ∂elbo_∂ϕqm isa AbstractMatrix
-            ∂elbo_∂ϕqm[1:n_θI,:] .= zero(eltype(∂elbo_∂ϕqm))
-        else
-            ∂elbo_∂ϕqm[1:n_θI,:,:] .= zero(eltype(∂elbo_∂ϕqm))
-        end
-    end
+    set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, gradh.dϕmvecs, loss_mode, n_θM, indiv_args.i_indiv_train)
     # copy StaticVector into preallocated ComponentVector
     ∂elbo_∂θP = gradh.∂elbo_∂θP
     copyto!(∂elbo_∂θP, res.dθsP)
@@ -205,6 +198,54 @@ end
 #         cl((helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i], i))
 #     end
 # end
+
+"""
+    set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode, n_θM, i_indiv_train)
+
+Copy the ELBO cotangents of the ML-model outputs from the shared array `dϕmvecs`
+(n_ϕmvec x n_indiv) into `∂elbo_∂ϕqm` (n_M x n_indiv or n_M x n_MC x n_indiv).
+
+In order to fit uncertainty components without overfitting the locations by the 
+ML model, g, `NegElboFixϕgμI` does not propagate the ELBO cotangent of 
+the location outputs, while other components of g, such as scaling uncertainty, 
+are still optimized:
+- `NegElboFixϕgμI()`: set cotangents of all locations, 1:n_θM, to zero.
+- `NegElboFixϕgμI(ζm_fix)`: keep the cotangents of the fixed components, 
+  which have been set to the penalty gradient by `fix_ϕms_μ!`, except for sites
+  without fixed values (see `NegElboFixϕgμI`). 
+"""
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, ::AbstractElboLossMode, n_θM, i_indiv_train)
+    copyto!(∂elbo_∂ϕqm, dϕmvecs) 
+end
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractArray{T}, dϕmvecs, ::NegElboFixϕgμI{Nothing}, n_θM, 
+    i_indiv_train) where T
+    copyto!(∂elbo_∂ϕqm, dϕmvecs) 
+    selectdim(∂elbo_∂ϕqm, 1, 1:n_θM) .= zero(T)
+    ∂elbo_∂ϕqm
+end
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode::NegElboFixϕgμI{<:AbstractVector}, n_θM, 
+    i_indiv_train)
+    # same linear memory layout, but shape of ϕms
+    dϕms = reshape(dϕmvecs, size(∂elbo_∂ϕqm))
+    nd = ndims(∂elbo_∂ϕqm)
+    for k in axes(∂elbo_∂ϕqm, 1)
+        if k ∈ loss_mode.i_fix
+            # keep the penalty gradient, but use the ELBO cotangent at sites without fixed values
+            for (i, i_indiv) in enumerate(i_indiv_train)
+                iszero(i_indiv) || continue
+                # i: indiv (column) within the batch, i.e. last dimension of ∂elbo_∂ϕqm
+                # k: fixed component (row) of the ML-model outputs, ϕm
+                # ∂elbo_∂ϕqm[:,:, i][k,:] -> ∂elbo_∂ϕqm[k,:, i]
+                #   if there are MC samples, they are in the second dimension
+                selectdim(selectdim(∂elbo_∂ϕqm, nd, i), 1, k) .= 
+                    selectdim(selectdim(dϕms, nd, i), 1, k)
+            end
+        else
+            selectdim(∂elbo_∂ϕqm, 1, k) .= selectdim(dϕms, 1, k)
+        end
+    end
+    ∂elbo_∂ϕqm
+end
 
 function set_∂elbo_∂logσ_ζP!(∂elbo_∂logσ_ζP::AbstractVector{T}, ::Union{NegElbo,NegElboFixϕgμI}) where T
     ∂elbo_∂logσ_ζP .= -one(T)  

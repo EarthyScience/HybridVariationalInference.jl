@@ -42,6 +42,7 @@ import Lux
 import Zygote
 import Enzyme
 import ForwardDiff
+import DifferentiationInterface as DI
 
     # import SimpleChains
     isUsingSimpleChains = false
@@ -1204,8 +1205,97 @@ end
     alloc_grad_neg_elbo_sites(h2S_point, gradh2S_point, CP.NegLogDensity(), ϕ2S, rnormPM, sample_args2S, indiv_args, args_fix1)
 end
 
+@testset "fix_ϕms_μ! NegElboFixϕgμI" begin
+    λ = 2.0
+    n_indiv_train = 3 * n_indiv_batch
+    i_indiv = n_indiv_batch .+ (1:n_indiv_batch) # second batch of training sites
+    # site-specific fixed values: columns correspond to training sites
+    ζms_fix = fill(NaN, n_θM, n_indiv_train)
+    ζms_fix[2,:] .= 0.01 .* (1:n_indiv_train)
+    loss_mode = NegElboFixϕgμI(ζms_fix; λ)
+    @test loss_mode.i_fix == [2]
+    ζms_mixed = copy(ζms_fix)
+    ζms_mixed[3, 2:end] .= 0.1 # row 3 NaN only at first site
+    @test_throws AssertionError NegElboFixϕgμI(ζms_mixed)
+    # matrix and array with MC samples
+    for ϕms0 in (randn(n_M, n_indiv_batch), randn(n_M, n_MC, n_indiv_batch))
+        nd = ndims(ϕms0)
+        ζ2 = reshape(ζms_fix[2, i_indiv], ntuple(_ -> 1, nd-1)..., :) # broadcast across MC
+        ϕms = copy(ϕms0)
+        ∂ϕms = zero(ϕms)
+        penalty = CP.fix_ϕms_μ!(ϕms, loss_mode, n_indiv_train, i_indiv, ∂ϕms)
+        n_MCi = nd == 2 ? 1 : n_MC
+        w = λ * n_indiv_train / (n_indiv_batch * n_MCi)
+        ϕ2_0 = selectdim(ϕms0, 1, 2:2)
+        @test selectdim(ϕms, 1, 2:2) == ζ2 .+ zero(ϕ2_0)
+        @test selectdim(ϕms, 1, [1, 3, 4]) == selectdim(ϕms0, 1, [1, 3, 4])
+        @test penalty ≈ w / 2 * sum(abs2, ϕ2_0 .- ζ2)
+        @test selectdim(∂ϕms, 1, 2:2) ≈ w .* (ϕ2_0 .- ζ2)
+        @test all(iszero, selectdim(∂ϕms, 1, [1, 3, 4]))
+        # sites with index zero, e.g. test sites, are not modified
+        ϕms = copy(ϕms0)
+        i_indiv_test = zeros(n_indiv_batch)
+        @test CP.fix_ϕms_μ!(ϕms, loss_mode, n_indiv_train, i_indiv_test) == 0
+        @test ϕms == ϕms0
+        # other loss modes do not modify
+        @test CP.fix_ϕms_μ!(ϕms, NegLogDensity(), n_indiv_train, i_indiv) == 0
+        @test CP.fix_ϕms_μ!(ϕms, NegElbo(), n_indiv_train, i_indiv) == 0
+        @test CP.fix_ϕms_μ!(ϕms, NegElboFixϕgμI(), n_indiv_train, i_indiv) == 0
+        @test ϕms == ϕms0
+    end
+    # fixing a component beyond n_M is an error
+    ζms_beyond = fill(NaN, n_M + 1, n_indiv_train)
+    ζms_beyond[end, :] .= 0.5
+    @test_throws AssertionError CP.fix_ϕms_μ!(randn(n_M, n_indiv_batch), 
+        NegElboFixϕgμI(ζms_beyond), n_indiv_train, i_indiv)
+end
 
-
-
-
-
+@testset "grad_neg_elbo_sites NegElboFixϕgμI" begin
+    # MeanUniScaling: ϕm = (μζM..., scaling)
+    ϕS = (;ϕg = copy(ϕgv), ϕqP, ϕqI = CA.getdata(ϕqIcS))
+    n_indiv_train = 2 * n_indiv_batch
+    sample_argsS = (;
+        approx = approxS, g, is_testmode = false, pbm_covar_indices = nothing, 
+        intϕqP, intϕqI = intϕqIS, cor_ends, transP, transM, n_indiv_train)
+    nljoint_args_fixS = (; nljoint_args_fix..., f! = pbm_col)
+    indiv_args = indiv_args1
+    rng1 = StableRNG(1234)
+    CP.randnPM!(rng1, rnormPM)
+    randn!(rng1, ϕS.ϕg)
+    fprimal = loss_mode -> CP.neg_elbo_sites!(
+        h0S, loss_mode, ϕS, rnormPM, sample_argsS, indiv_args, nljoint_args_fixS)
+    fgrad = loss_mode -> first(CP.grad_neg_elbo_sites(
+        h0S, (;), loss_mode, ϕS, rnormPM, sample_argsS, indiv_args, nljoint_args_fixS; n_MC_val))
+    primal_elbo = fprimal(NegElbo())
+    grad_elbo = fgrad(NegElbo())
+    #
+    # no fixed components: same as NegElbo
+    lm_nan = NegElboFixϕgμI(fill(NaN, n_θM, n_indiv_train))
+    @test fprimal(lm_nan) ≈ primal_elbo
+    @test all(map(≈, fgrad(lm_nan), grad_elbo))
+    #
+    # previous behavior: no gradient of locations to g, but to scaling
+    grad_all = fgrad(NegElboFixϕgμI())
+    @test grad_all.ϕqI ≈ grad_elbo.ϕqI
+    @test !(grad_all.ϕg ≈ grad_elbo.ϕg)
+    #
+    # fix the second location component to site-specific values
+    ζms_fix = fill(NaN, n_θM, n_indiv_train)
+    ζms_fix[2,:] .= 0.3 .+ 0.01 .* (1:n_indiv_train)
+    ζ2 = ζms_fix[2, indiv_args.i_indiv_train]
+    λ = 5.0
+    lm0 = NegElboFixϕgμI(ζms_fix; λ = 0.0)
+    lmλ = NegElboFixϕgμI(ζms_fix; λ)
+    w = λ * n_indiv_train / n_indiv_batch
+    fpenalty = ϕg -> w / 2 * sum(abs2, CP.apply_model(g, indiv_args.xM, ϕg)[2,:] .- ζ2)
+    @test fprimal(lmλ) ≈ fprimal(lm0) + fpenalty(ϕS.ϕg) rtol = 1e-5
+    # replaced location changes the ELBO
+    @test !(fprimal(lm0) ≈ primal_elbo)
+    grad0 = fgrad(lm0)
+    gradλ = fgrad(lmλ)
+    # penalty only acts on g
+    @test gradλ.ϕqP ≈ grad0.ϕqP
+    @test gradλ.ϕqI ≈ grad0.ϕqI
+    dϕg_penalty = DI.gradient(fpenalty, DI.AutoForwardDiff(), ϕS.ϕg)
+    @test gradλ.ϕg - grad0.ϕg ≈ dϕg_penalty rtol = 1e-4
+end
