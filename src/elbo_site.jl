@@ -69,7 +69,7 @@ function neg_elbo_sites!(
 ) 
     # function barrier not necessary any more because type inferred if pbm_covar_indices is not changed
     ϕms_buf = select_ϕms_buf(
-        elbo_helpers, loss_mode, sample_args.pbm_covar_indices)
+        elbo_helpers, loss_mode, sample_args.pbm_covar_indices, sample_args.g)
     # for AD do not put it into closure
     h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms, xMP, dxMP
     (;ϕg, ϕqP, ϕqI) = ϕ
@@ -103,6 +103,8 @@ function neg_elbo_sites!(
     # so that one can provide its gradient to the pullback
     template = ϕqI # only important for gradient
     θsP = h.θsP
+    # residuals of population covariates for linear dependence, or nothing
+    rP = view_rP_linpopcovar(h.ζsP_resid, pbm_covar_indices, g)
     keys_nljoint_args_indi_val = Val(keys(nljoint_args_inds))
     n_indiv_batch = size(h.ϕms,2)
 
@@ -111,7 +113,7 @@ function neg_elbo_sites!(
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
         nljoint_args_indi = name_tuple(nljoint_args_indi_tup, keys_nljoint_args_indi_val)
         compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, 
-        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch) 
+        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, rP) 
     end
     #res_site = map(compute_nelboi_z!, loss_mode, h.helpers_indiv, rnormPM.M, i_sites_train, ϕm_it)
     #MAYBE: distributed mapreduce: 
@@ -150,15 +152,60 @@ end
 """
 Select the ϕms buffer: a Matrix (n_M x n_indiv) or an Array (n_M x n_MC x n_indiv).
 Type-stable, because the type of pbm_covar_indices (Nothing or non-empty vector)
-is known at compile time. Errors on empty pbm_covar_indices; pass nothing instead.
+and of g is known at compile time. Errors on empty pbm_covar_indices; pass nothing instead.
+With a `LinearPopCovarApplicator`, g does not depend on the MC samples, and the 
+Matrix is used.
 Shared by neg_elbo_sites! and grad_neg_elbo_sites to keep them in sync.
 """
-function select_ϕms_buf(h::NamedTuple, loss_mode::AbstractElboLossMode, pbm_covar_indices)
+function select_ϕms_buf(h::NamedTuple, loss_mode::AbstractElboLossMode, pbm_covar_indices, 
+    g = nothing)
     if !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) 
         error("Got an empty pbm_covar_indices argument. Provide either nothing or a non-empty indices.")
     end
-    (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity}) ? 
-        h.ϕms : h.ϕms_mcs
+    (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity} || 
+        g isa LinearPopCovarApplicator) ? h.ϕms : h.ϕms_mcs
+end
+
+"""
+    view_rP_linpopcovar(ζsP_resid, pbm_covar_indices, g)
+
+For a `LinearPopCovarApplicator`, g, return the residuals of the population 
+covariates, a view (n_covP x n_MC) into `ζsP_resid`. Otherwise return nothing.
+"""
+view_rP_linpopcovar(ζsP_resid, pbm_covar_indices, g) = nothing
+view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, 
+    g::LinearPopCovarApplicator) = view(ζsP_resid, pbm_covar_indices, :)
+
+"""
+    expand_ϕm_linpopcovar!(ϕm_mc, ϕm, rP, n_θM)
+
+Compute the ML-model outputs of a site for each MC sample for a 
+`LinearPopCovarApplicator`. `ϕm` holds the outputs, g₀ (n_M), followed by the 
+coefficients, B (n_θM x n_covP, column-major), and rP holds the residuals 
+of the population covariates (n_covP x n_MC).
+Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θM] + B rP[:,j]
+and the other rows repeating g₀.
+If rP is nothing, i.e. without linear dependence on population covariates, return ϕm.
+"""
+expand_ϕm_linpopcovar!(ϕm_mc, ϕm, ::Nothing, n_θM) = ϕm
+function expand_ϕm_linpopcovar!(ϕm_mc, ϕm::AbstractVector, rP::AbstractMatrix, n_θM)
+    n_covP, n_MC = size(rP)
+    n_M = length(ϕm) - n_θM * n_covP
+    @assert n_M >= n_θM
+    ϕm_s = view(ϕm_mc, 1:n_M, 1:n_MC)
+    # coefficients stored column-major after g₀: does not allocate, and works with Enzyme
+    B = reshape(view(ϕm, (n_M+1):length(ϕm)), n_θM, n_covP)
+    @inbounds for j in 1:n_MC
+        # copy the n_M rows of ϕm to ϕm_s (same for each j_MC)
+        for k in 1:n_M
+            ϕm_s[k,j] = ϕm[k]
+        end
+        # modify the location rows k (1:n_θM) by adding B*r_j
+        for c in 1:n_covP, k in 1:n_θM
+            ϕm_s[k,j] += B[k,c] * rP[c,j]
+        end
+    end
+    ϕm_s
 end
 
 """
@@ -243,16 +290,20 @@ name_tuple(tup, ::Val{KEYS}) where KEYS = NamedTuple{KEYS}(tup)
 
 
 function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::AbstractHVIApproximation,
-    rnormM, nljoint_args_indi, ϕm::AbstractArray, ϕqIc::AbstractArray, θsP, 
-    cor_endsM, transM, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int) 
+    rnormM, nljoint_args_indi, ϕm_g::AbstractArray, ϕqIc::AbstractArray, θsP, 
+    cor_endsM, transM, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int, 
+    rP = nothing) 
     # DM is 1 (vector) if no population covariates - constant across MC
     #       2 (Matrix) if g is driven by population covariates - differs across MC
+    # rP: residuals of population covariates (n_covP x n_MC) for a 
+    #     LinearPopCovarApplicator, or nothing
     # on update -> sync corresponding function within grad_neg_elbo_sites
     if hi.ζsM isa PAT.DiffCache
         # Gradiend called twice because of different dimensions need to pick the Dual
         template = eltype(ϕqIc) <: ForwardDiff.Dual ? ϕqIc : θsP
         hi = map_leaves_nt(x -> x isa PAT.DiffCache ? PAT.get_tmp(x, template) : x, hi)
     end
+    ϕm = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, rP, size(hi.ζsM, 1))
     #ζsM, logσ_ζM, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθM::AbstractVector
     set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm, cor_endsM, hi.sample_buffers)
     exp_ladJacTM = transformζ!(hi.θsM, transM, hi.ζsM)  # return value captures ladJacT
@@ -354,6 +405,7 @@ function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec,
         θsM = Matrix{TF}(undef, n_θM, n_MC),
         logσ_ζM = Vector{TF}(undef, n_θM),
         y = Matrix{TF}(undef, n_obs, n_MC),
+        ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
         sum_logσ_ζM = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
         # TODO move buffers to Channel object
@@ -409,6 +461,7 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
         θsM = Matrix{TF}(undef, n_θM, n_MC),
         logσ_ζM = Vector{TF}(undef, n_θM),
         y = Matrix{TF}(undef, n_obs, n_MC),
+        ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
         sum_logσ_ζM = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
         # TODO move buffers to Channel object
@@ -565,6 +618,18 @@ function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::Abstract
     ϕms_mcs2D_buffer = nothing, # only required for pbm_covar_indices not nothing
     ) where {TG, TF}
         apply_model!(ϕm, g, xM, ϕg; is_testmode) # allocates view
+        return nothing
+end
+function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG},
+    ζsP::AbstractMatrix{TF}, pbm_covar_indices::AbstractVector{<:Number},
+    g::LinearPopCovarApplicator,
+    xMP::AbstractMatrix,
+    is_testmode::Bool,
+    ϕms_mcs2D_buffer = nothing,
+    ) where {TG, TF}
+        # predict from xM only: population covariates enter linearly per site,
+        # see expand_ϕm_linpopcovar!
+        apply_model!(ϕm, g, xM, ϕg; is_testmode)
         return nothing
 end
 function g_apply!(ϕm::AbstractArray{TF,3}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG},

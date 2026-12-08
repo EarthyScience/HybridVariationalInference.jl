@@ -1299,3 +1299,89 @@ end
     dϕg_penalty = DI.gradient(fpenalty, DI.AutoForwardDiff(), ϕS.ϕg)
     @test gradλ.ϕg - grad0.ϕg ≈ dϕg_penalty rtol = 1e-4
 end
+
+@testset "LinearPopCovarApplicator" begin
+    n_covPL = length(pbm_covar_indices2)
+    n_bL = n_θM * n_covPL
+    n_ML = n_M + n_bL # MeanUniScaling outputs followed by coefficients B
+    chainL = Lux.Chain(
+        Lux.Dense(n_cov => n_cov * 4, tanh),
+        Lux.Dense(n_cov * 4 => n_cov * 4, tanh),
+        Lux.Dense(n_cov * 4 => n_ML, logistic, use_bias = false)
+    )
+    # Float64 for finite differences
+    gL0, ϕgL = construct_ChainsApplicator(StableRNG(1), chainL, Float64)
+    gL = LinearPopCovarApplicator(gL0, n_θM, n_covPL; b_width = 0.5)
+    @test CP.n_outputs_linpopcovar(gL) == n_bL
+    @test CP.n_outputs_linpopcovar(gL0) == 0
+    xML = randn(StableRNG(2), n_cov, n_indiv_batch)
+    ϕgLv = collect(ϕgL)
+    # coefficients are mapped to (-b_width, b_width), out-of-place and in-place
+    y0 = CP.apply_model(gL0, xML, ϕgLv)
+    yL = CP.apply_model(gL, xML, ϕgLv)
+    @test yL[1:n_M, :] == y0[1:n_M, :]
+    @test yL[(n_M+1):end, :] ≈ 0.5 .* (2 .* y0[(n_M+1):end, :] .- 1)
+    ϕmsL = similar(yL)
+    CP.g_apply!(ϕmsL, ϕgLv, xML, ζsP, pbm_covar_indices2, gL, xMP, false)
+    @test ϕmsL ≈ yL
+    #
+    # expansion across MC samples of residuals of population covariates
+    rP = ζsP[pbm_covar_indices2, :] .- vec(sum(ζsP[pbm_covar_indices2, :]; dims = 2)) ./ n_MC
+    ϕm_mc = zeros(n_ML, n_MC)
+    ϕm1 = yL[:, 1]
+    ϕm_pos = copy(CP.expand_ϕm_linpopcovar!(ϕm_mc, ϕm1, rP, n_θM))
+    @test size(ϕm_pos) == (n_M, n_MC)
+    B = reshape(ϕm1[(n_M+1):end], n_θM, n_covPL)
+    @test ϕm_pos[1:n_θM, :] ≈ ϕm1[1:n_θM] .+ B * rP
+    @test ϕm_pos[(n_θM+1):n_M, :] == repeat(ϕm1[(n_θM+1):n_M], 1, n_MC)
+    @test CP.expand_ϕm_linpopcovar!(ϕm_mc, ϕm1, nothing, n_θM) === ϕm1
+    # the mean across residuals is the point prediction at zero residuals
+    @test sum(ϕm_pos; dims = 2) ./ n_MC ≈ ϕm1[1:n_M]
+    #
+    # hand-crafted gradient matches finite differences of the primal
+    hL = prepare_elbo_helpers(approxS_spec, ϕgL, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, 
+        n_covP = n_covPL, n_M = n_ML, cor_ends, n_obs)
+    ϕL = (;ϕg = ϕgLv, ϕqP = copy(ϕqP), ϕqI = CA.getdata(ϕqIcS))
+    sample_argsL = (; approx = approxS, g = gL, is_testmode = false, 
+        pbm_covar_indices = pbm_covar_indices2, intϕqP, intϕqI = intϕqIS, cor_ends, 
+        transP, transM, n_indiv_train = n_indiv_batch)
+    indiv_argsL = (;indiv_args1..., xM = xML)
+    nljoint_args_fixS = (; nljoint_args_fix..., f! = pbm_col)
+    CP.randnPM!(StableRNG(1234), rnormPM)
+    fprimal = ϕ -> CP.neg_elbo_sites!(
+        hL, NegElbo(), ϕ, rnormPM, sample_argsL, indiv_argsL, nljoint_args_fixS)
+    gradL, _ = CP.grad_neg_elbo_sites(
+        hL, (;), NegElbo(), ϕL, rnormPM, sample_argsL, indiv_argsL, nljoint_args_fixS; n_MC_val)
+    @test fprimal(ϕL) ≈ fprimal(ϕL) # deterministic given rnormPM
+    ε = 1e-6
+    for k in keys(ϕL)
+        d = randn(StableRNG(3), length(ϕL[k]))
+        ϕ_plus = merge(ϕL, NamedTuple{(k,)}((ϕL[k] .+ ε .* d,)))
+        ϕ_minus = merge(ϕL, NamedTuple{(k,)}((ϕL[k] .- ε .* d,)))
+        fd = (fprimal(ϕ_plus) - fprimal(ϕ_minus)) / (2ε)
+        @test dot(gradL[k], d) ≈ fd rtol = 1e-4
+    end
+    #
+    # per-site computation with residuals of population covariates does not allocate
+    fprimal(ϕL) # fill hL buffers
+    hiL = hL.helpers_indiv[1]
+    nljoint_args_indsL = NamedTuple{keys(indiv_argsL)[2:end]}(values(indiv_argsL)[2:end])
+    nljoint_args_indL = NamedTuple{keys(nljoint_args_indsL)}(
+        first(zip_eachlastdims(nljoint_args_indsL)))
+    rPL = CP.view_rP_linpopcovar(hL.ζsP_resid, pbm_covar_indices2, gL)
+    @test size(rPL) == (n_covPL, n_MC)
+    ϕmL1 = hL.ϕms[:, 1]
+    ϕqIcL = intϕqIS(ϕL.ϕqI)
+    # pass arguments through function to avoid allocations by global variables
+    function alloc_compute_nelboi_zL(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, ϕqIc, 
+        θsP, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site, rP)
+        CP.compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, ϕqIc, 
+            θsP, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site, rP) # warmup
+        @test (@allocated CP.compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, 
+            ϕm, ϕqIc, θsP, cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_site, rP)) == 0
+    end
+    for loss_mode in (NegElbo(), NegLogDensity())
+        alloc_compute_nelboi_zL(hiL, loss_mode, approxS, rnormPM.M[1], nljoint_args_indL, ϕmL1, 
+            ϕqIcL, hL.θsP, cor_ends.M, transM, nljoint_args_fixS, n_indiv_batch, n_indiv_batch, rPL)
+    end
+end

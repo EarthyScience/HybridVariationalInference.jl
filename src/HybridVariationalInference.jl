@@ -97,7 +97,7 @@ include("ComponentArrayInterpreter.jl")
 export AbstractModelApplicator, construct_ChainsApplicator
 export construct_3layer_MLApplicator, select_ml_engine
 export NullModelApplicator, MagnitudeModelApplicator, NormalScalingModelApplicator
-export RangeScalingModelApplicator
+export RangeScalingModelApplicator, LinearPopCovarApplicator, is_linear_popcovar
 include("ModelApplicator.jl")
 
 export AbstractPBMApplicator, NullPBMApplicator

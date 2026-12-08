@@ -33,8 +33,10 @@ function test_scen(scenario, call_only = true)
     #scen = CP._val_value(scenario)
     prob = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
     pt = get_hybridproblem_par_templates(prob)
+    n_θM = length(pt.θM)
     if (:use_rangescaling ∈ scen)
-        @test prob.g isa RangeScalingModelApplicator
+        g_scaled = prob.g isa LinearPopCovarApplicator ? prob.g.app : prob.g
+        @test g_scaled isa RangeScalingModelApplicator
     end
     solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
     rng = StableRNG(111)
@@ -92,6 +94,13 @@ end
 @testset "HybridPointSolver driverNaN" begin
     scenario = Val((HVI._val_value(scenario_base)..., :driverNAN,))
     #scenario = Val((setdiff(HVI._val_value(scenario_base), (:uniscaling,))..., :driverNAN,))
+    test_scen(scenario)
+end
+
+@testset "HybridPointSolver linear_popcovar" begin
+    scenario = Val((HVI._val_value(scenario_base)..., :linear_popcovar))
+    g, _ = get_hybridproblem_MLapplicator(HybridProblem(DoubleMM.DoubleMMCase(); scenario); scenario)
+    @test g isa LinearPopCovarApplicator
     test_scen(scenario)
 end
 
