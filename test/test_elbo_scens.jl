@@ -33,8 +33,14 @@ function test_scen(scenario, call_only = true)
     #scen = CP._val_value(scenario)
     prob = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
     pt = get_hybridproblem_par_templates(prob)
+    n_θM = length(pt.θM)
+    # population covariates require a LinearPopCovarApplicator
+    if !isempty(get_hybridproblem_pbmpar_covars(prob; scenario))
+        @test prob.g isa LinearPopCovarApplicator
+    end
     if (:use_rangescaling ∈ scen)
-        @test prob.g isa RangeScalingModelApplicator
+        g_scaled = prob.g isa LinearPopCovarApplicator ? prob.g.app : prob.g
+        @test g_scaled isa RangeScalingModelApplicator
     end
     solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
     rng = StableRNG(111)

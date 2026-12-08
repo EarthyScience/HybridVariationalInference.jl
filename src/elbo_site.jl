@@ -67,11 +67,9 @@ function neg_elbo_sites!(
     indiv_args::NamedTuple,
     nljoint_args_fix::NamedTuple,
 ) 
-    # function barrier not necessary any more because type inferred if pbm_covar_indices is not changed
-    ϕms_buf = select_ϕms_buf(
-        elbo_helpers, loss_mode, sample_args.pbm_covar_indices)
     # for AD do not put it into closure
-    h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms, xMP, dxMP
+    h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms
+    ϕms_buf = h.ϕms
     (;ϕg, ϕqP, ϕqI) = ϕ
     (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
     @assert keys(indiv_args)[1] == :xM
@@ -88,18 +86,13 @@ function neg_elbo_sites!(
         set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
-    # MAYBE implement global modifcation of mean individual parameters by covariates
-    #   and only run the ML model for mean parameters
-    #   and remove pbm_covar_indices from g_apply
-    g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode, h.ϕms_mcs2D_buffer)
+    # residuals of population covariates for linear dependence, or nothing
+    rP = view_rP_linpopcovar(h.ζsP_resid, pbm_covar_indices, g)
+    g_apply!(ϕms_buf, ϕg, xM, g, is_testmode)
     penalty_μfix = fix_ϕms_μ!(ϕms_buf, loss_mode, n_indiv_train, indiv_args.i_indiv_train)
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     # using ShareAdd
     # @usingany UnicodePlots
-    # scatterplot(vec(h.ζsP), h[ϕms_buffer_key][1,:,1])
-    # scatterplot(vec(h.ζsP), h[ϕms_buffer_key][2,:,1])
-    # scatterplot(vec(h.ζsP), h[ϕms_buffer_key][1,:,2])
-    # scatterplot(vec(h.ζsP), h[ϕms_buffer_key][2,:,2])
     # so that one can provide its gradient to the pullback
     template = ϕqI # only important for gradient
     θsP = h.θsP
@@ -111,14 +104,13 @@ function neg_elbo_sites!(
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
         nljoint_args_indi = name_tuple(nljoint_args_indi_tup, keys_nljoint_args_indi_val)
         compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, 
-        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch) 
+        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, rP) 
     end
     #res_site = map(compute_nelboi_z!, loss_mode, h.helpers_indiv, rnormPM.M, i_sites_train, ϕm_it)
     #MAYBE: distributed mapreduce: 
     #   https://docs.julialang.org/en/v1/stdlib/Distributed/#Distributed.@distributed
     #   https://github.com/SupaeroDataScience/DE/blob/main/notebooks/Introduction%20to%20MapReduce.ipynb
-    # function barrier: ϕms_buf is a Union{Matrix,Array3}, specialize on concrete type
-    ϕm_it = eachslice(ϕms_buf; dims = ndims(ϕms_buf))
+    ϕm_it = eachcol(ϕms_buf)
     # index-based rather than zip: zipping many per-individual iterators made the
     # iteration state heap-allocated
     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
@@ -148,53 +140,88 @@ function neg_elbo_sites!(
 end
 
 """
-Select the ϕms buffer: a Matrix (n_M x n_indiv) or an Array (n_M x n_MC x n_indiv).
-Type-stable, because the type of pbm_covar_indices (Nothing or non-empty vector)
-is known at compile time. Errors on empty pbm_covar_indices; pass nothing instead.
+    view_rP_linpopcovar(ζsP_resid, pbm_covar_indices, g)
+
+Return the residuals of the population-parameter covariates, a view (n_covP x n_MC) 
+into `ζsP_resid`, or nothing if `pbm_covar_indices` is nothing.
+Population covariates require g to be a `LinearPopCovarApplicator`.
+Type-stable, because the types of pbm_covar_indices (Nothing or vector) and of g
+are known at compile time.
 Shared by neg_elbo_sites! and grad_neg_elbo_sites to keep them in sync.
 """
-function select_ϕms_buf(h::NamedTuple, loss_mode::AbstractElboLossMode, pbm_covar_indices)
-    if !isnothing(pbm_covar_indices) && isempty(pbm_covar_indices) 
-        error("Got an empty pbm_covar_indices argument. Provide either nothing or a non-empty indices.")
+view_rP_linpopcovar(ζsP_resid, ::Nothing, g) = nothing
+function view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, 
+    g::LinearPopCovarApplicator) 
+    isempty(pbm_covar_indices) && error(
+        "Got an empty pbm_covar_indices argument. Provide either nothing or non-empty indices.")
+    view(ζsP_resid, pbm_covar_indices, :)
+end
+view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, g) = error(
+    "Population-parameter covariates (pbm_covar_indices = $pbm_covar_indices) require " *
+    "g to be a LinearPopCovarApplicator, but got a $(nameof(typeof(g))).")
+
+"""
+    expand_ϕm_linpopcovar!(ϕm_mc, ϕm, rP, n_θM)
+
+Compute the ML-model outputs of a site for each MC sample for a 
+`LinearPopCovarApplicator`. `ϕm` holds the outputs, g₀ (n_M), followed by the 
+coefficients, B (n_θM x n_covP, column-major), and rP holds the residuals 
+of the population covariates (n_covP x n_MC).
+Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θM] + B rP[:,j]
+and the other rows repeating g₀.
+If rP is nothing, i.e. without linear dependence on population covariates, return ϕm.
+"""
+expand_ϕm_linpopcovar!(ϕm_mc, ϕm, ::Nothing, n_θM) = ϕm
+function expand_ϕm_linpopcovar!(ϕm_mc, ϕm::AbstractVector, rP::AbstractMatrix, n_θM)
+    n_covP, n_MC = size(rP)
+    n_M = length(ϕm) - n_θM * n_covP
+    @assert n_M >= n_θM
+    ϕm_s = view(ϕm_mc, 1:n_M, 1:n_MC)
+    # coefficients stored column-major after g₀: does not allocate, and works with Enzyme
+    B = reshape(view(ϕm, (n_M+1):length(ϕm)), n_θM, n_covP)
+    @inbounds for j in 1:n_MC
+        # copy the n_M rows of ϕm to ϕm_s (same for each j_MC)
+        for k in 1:n_M
+            ϕm_s[k,j] = ϕm[k]
+        end
+        # modify the location rows k (1:n_θM) by adding B*r_j
+        for c in 1:n_covP, k in 1:n_θM
+            ϕm_s[k,j] += B[k,c] * rP[c,j]
+        end
     end
-    (isnothing(pbm_covar_indices) || loss_mode isa Union{NegLogDensity}) ? 
-        h.ϕms : h.ϕms_mcs
+    ϕm_s
 end
 
 """
     fix_ϕms_μ!(ϕms, loss_mode, n_indiv_train, i_indiv_train, ∂ϕms = nothing)
 
-For `NegElboFixϕgμI(ζm_fix)`, replace the fixed components in the first
-dimension of ϕms (n_M x n_indiv or n_M x n_MC x n_indiv) by ζm_fix 
-(columns `i_indiv_train` of ζm_fix) and return
+For `NegElboFixϕgμI(ζm_fix)`, replace the fixed components (rows) of 
+ϕms (n_M x n_indiv) by ζm_fix (columns `i_indiv_train` of ζm_fix) and return
 the penalty λ/2 Σ (ϕm - ζm_fix)^2 of the original ML-model outputs,
-averaged across MC samples and scaled by n_indiv_train/n_indiv_batch.
+scaled by n_indiv_train/n_indiv_batch.
 If `∂ϕms` is provided, store the gradient of the penalty into its fixed components.
 For other loss_modes, do nothing and return zero.
 """
-fix_ϕms_μ!(ϕms::AbstractArray{T}, loss_mode::AbstractElboLossMode, n_indiv_train,
+fix_ϕms_μ!(ϕms::AbstractMatrix{T}, loss_mode::AbstractElboLossMode, n_indiv_train,
     i_indiv_train, ∂ϕms = nothing) where T = zero(T)
-function fix_ϕms_μ!(ϕms::AbstractArray{T}, loss_mode::NegElboFixϕgμI{<:AbstractVector},
+function fix_ϕms_μ!(ϕms::AbstractMatrix{T}, loss_mode::NegElboFixϕgμI{<:AbstractVector},
     n_indiv_train, i_indiv_train, ∂ϕms = nothing) where T
     (;i_fix, ζ_fix, λ) = loss_mode
-    n_M = size(ϕms,1)
+    n_M, n_indiv_batch = size(ϕms)
     @assert all(≤(n_M), i_fix) "expected fixed indices within 1:n_M=1:$n_M, but got $i_fix"
-    n_indiv_batch = size(ϕms, ndims(ϕms))
     @assert length(i_indiv_train) == n_indiv_batch
-    n_MC = length(ϕms) ÷ (size(ϕms,1) * n_indiv_batch) # 1 for Matrix
-    w = T(λ * n_indiv_train / (n_indiv_batch * n_MC))
+    w = T(λ * n_indiv_train / n_indiv_batch)
     penalty = zero(T)
     for (i, ii_indiv_train) in enumerate(i_indiv_train)
         iszero(ii_indiv_train) && continue # no fixed values for non-training individuals
-        ϕmi = selectdim(ϕms, ndims(ϕms), i) # n_M or (n_MC x n_M) 
         for (j, k) in enumerate(i_fix)
             ζk = T(ζ_fix[j, Int(ii_indiv_train)]) # ii_indiv_train'th training individual
-            ϕk = selectdim(ϕmi, 1, k)
+            ϕk = ϕms[k, i]
             if !isnothing(∂ϕms)
-                selectdim(selectdim(∂ϕms, ndims(∂ϕms), i), 1, k) .= w .* (ϕk .- ζk)
+                ∂ϕms[k, i] = w * (ϕk - ζk)
             end
-            penalty += w/2 * sum(x -> abs2(x - ζk), ϕk)
-            ϕk .= ζk   # override by fixed value
+            penalty += w/2 * abs2(ϕk - ζk)
+            ϕms[k, i] = ζk   # override by fixed value
         end
     end
     penalty
@@ -202,21 +229,11 @@ end
 
 """
 Indices of pbm_covars within θP_keys, or nothing for no pbm_covars,
-because select_ϕms_buf errors on empty indices.
+because view_rP_linpopcovar errors on empty indices.
 """
 pbm_covar_indices_from(::Tuple{}, θP_keys) = nothing
 pbm_covar_indices_from(pbm_covars::NTuple{N,Symbol}, θP_keys) where N =
     SA.SVector{N}(ntuple(i -> findfirst(==(pbm_covars[i]), θP_keys), Val(N)))
-
-# function _mapreduce_nelboi_z(f, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray)
-#     ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
-#     # index-based rather than zip: zipping many per-individual iterators made the
-#     # iteration state heap-allocated
-#     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
-#     mapreduce(+, eachindex(helpers_indiv)) do i
-#         f(helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i])
-#     end
-# end
 
 # to check the pullback of ζsP to μζP and ζsP_resid with Enzyme
 @inline function add_resids!(ζsP, μζP, ζsP_resid)
@@ -243,16 +260,21 @@ name_tuple(tup, ::Val{KEYS}) where KEYS = NamedTuple{KEYS}(tup)
 
 
 function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::AbstractHVIApproximation,
-    rnormM, nljoint_args_indi, ϕm::AbstractArray, ϕqIc::AbstractArray, θsP, 
-    cor_endsM, transM, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int) 
-    # DM is 1 (vector) if no population covariates - constant across MC
-    #       2 (Matrix) if g is driven by population covariates - differs across MC
+    rnormM, nljoint_args_indi, ϕm_g::AbstractArray, ϕqIc::AbstractArray, θsP, 
+    cor_endsM, transM, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int, 
+    rP = nothing) 
+    # ϕm_g: outputs of g for the site (vector)
+    # rP: residuals of population covariates (n_covP x n_MC) for a 
+    #     LinearPopCovarApplicator, or nothing
+    # ϕm: vector without population covariates - constant across MC
+    #     Matrix (n_M x n_MC) with population covariates - differs across MC
     # on update -> sync corresponding function within grad_neg_elbo_sites
     if hi.ζsM isa PAT.DiffCache
         # Gradiend called twice because of different dimensions need to pick the Dual
         template = eltype(ϕqIc) <: ForwardDiff.Dual ? ϕqIc : θsP
         hi = map_leaves_nt(x -> x isa PAT.DiffCache ? PAT.get_tmp(x, template) : x, hi)
     end
+    ϕm = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, rP, size(hi.ζsM, 1))
     #ζsM, logσ_ζM, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθM::AbstractVector
     set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm, cor_endsM, hi.sample_buffers)
     exp_ladJacTM = transformζ!(hi.θsM, transM, hi.ζsM)  # return value captures ladJacT
@@ -345,7 +367,7 @@ end
 
 function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec, 
     ϕg::AbstractArray{TG}, template_TF::AbstractArray{TF};
-    n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP, n_M, cor_ends, n_obs,
+    n_θP, n_θM, n_indiv_batch, n_MC, n_M, cor_ends, n_obs,
     use_diff_cache::Val{use_dc} = Val(true),
     diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
     ) where {TG, TF, use_dc, chunk}
@@ -354,6 +376,7 @@ function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec,
         θsM = Matrix{TF}(undef, n_θM, n_MC),
         logσ_ζM = Vector{TF}(undef, n_θM),
         y = Matrix{TF}(undef, n_obs, n_MC),
+        ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
         sum_logσ_ζM = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
         # TODO move buffers to Channel object
@@ -369,11 +392,8 @@ function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec,
         θsP = Matrix{TF}(undef, n_θP, n_MC),
         logσ_ζP = Vector{TF}(undef, n_θP),
         ϕms = Matrix{TF}(undef, n_M, n_indiv_batch),        
-        ϕms_mcs = Array{TF,3}(undef, n_M, n_MC, n_indiv_batch),
         sum_logσ_ζP = Ref(zero(TF)),
         exp_ladJacTP = Ref(zero(TF)),
-        ϕms_mcs2D_buffer = Matrix{TF}(undef, n_M, n_MC * n_indiv_batch),        
-        xMP = Matrix{TG}(undef, (n_cov + n_covP), n_MC * n_indiv_batch),
         sample_buffers = prepare_sample_buffers(approx_spec, cor_ends.P, template_TF),
         #diffchunk,
         helpers_indiv,
@@ -393,13 +413,10 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
     use_diff_cache::Val{use_dc} = Val(true),
     diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
     ) where {use_dc, chunk}
-    n_covXP, n_site0 = size(h.xMP)
-    #n_covP = isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
     n_θP, n_MC0 = size(h.ζsP)
     n_M = size(h.ϕms, 1)
     template_TF = h.ζsP
     TF = eltype(template_TF)
-    TG = eltype(h.xMP)
     hi = h.helpers_indiv[1]
     n_θM = size(hi.ζsM.du, 1)
     n_obs = size(hi.y.du, 1)
@@ -409,6 +426,7 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
         θsM = Matrix{TF}(undef, n_θM, n_MC),
         logσ_ζM = Vector{TF}(undef, n_θM),
         y = Matrix{TF}(undef, n_obs, n_MC),
+        ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
         sum_logσ_ζM = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
         # TODO move buffers to Channel object
@@ -424,31 +442,22 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
         θsP = Matrix{TF}(undef, n_θP, n_MC),
         logσ_ζP = Vector{TF}(undef, n_θP),
         ϕms = Matrix{TF}(undef, n_M, n_indiv),        
-        ϕms_mcs = Array{TF,3}(undef, n_M, n_MC, n_indiv),
         sum_logσ_ζP = Ref(zero(TF)),
         exp_ladJacTP = Ref(zero(TF)),
-        ϕms_mcs2D_buffer = Matrix{TF}(undef, n_M, n_MC * n_indiv),        
-        xMP = Matrix{TG}(undef, (n_covXP), n_MC * n_indiv),
         sample_buffers = prepare_sample_buffers(approx_spec, cor_ends.P, template_TF),
         #diffchunk,
         helpers_indiv,
     )
 end
 
-function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix, pbm_covar_indices;
-    n_ϕg
-    )
+function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix)
     n_cov, n_indiv = size(xM)
-    n_covP = isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
     n_θP, n_MC = size(h.ζsP)
     n_M = size(h.ϕms, 1)
     @assert size(h.ζsP) == (n_θP, n_MC )
     @assert size(h.θsP) == (n_θP, n_MC )
-    #@assert size(h.dϕg) == (n_ϕg,)
     @assert size(h.logσ_ζP) == (n_θP,)
     @assert size(h.ϕms) == (n_M, n_indiv)
-    @assert size(h.ϕms_mcs) == (n_M, n_MC, n_indiv)
-    @assert size(h.xMP) == ((n_cov + n_covP), n_MC * n_indiv) 
     #
     @assert length(h.helpers_indiv) == n_indiv
     hi = h.helpers_indiv[1]
@@ -458,6 +467,7 @@ function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix, pbm_covar_indices
     @assert size(hi.θsM.du) == (n_θM, n_MC)
     @assert size(hi.y.du) == (n_obs, n_MC)
     @assert size(hi.logσ_ζM.du) == (n_θM,)
+    @assert size(hi.ϕm_mc.du) == (n_M, n_MC)
 end
 
 function sample_ζsP!(μζP, ζsP_resid, logσ_ζP, ::DiagonalHVIApproximation, rnormP, 
@@ -492,150 +502,17 @@ end
 @inline view_ϕm(ϕm::AbstractVector, r::Union{Colon,UnitRange{Int}}) = view(ϕm, r)
 prepare_ind_sample_buffers(approx::Union{DiagonalHVIApproxSpec}, cor_endsM, template_TF) = (;)
 
-# if pbm_covar_indices is nothing, return only a Matrix (n_m x n_indiv)
-# otherwise return an Array (n_m x n_MC x n_indiv)
-function g_apply_oop(ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
-    ζsP::AbstractMatrix{TF}, pbm_covar_indices::Nothing, 
-    g::AbstractModelApplicator,
-    xMP::AbstractMatrix;
-    is_testmode::Bool=false
-    ) where {TG, TF}
-    ϕm1 = apply_model(g, xM, ϕg; is_testmode)
-end
-function g_apply_oop(ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
-    ζsP::AbstractMatrix{TF}, pbm_covar_indices::AbstractVector{<:Number}, 
-    g::AbstractModelApplicator,
-    xMP::AbstractMatrix;
-    is_testmode::Bool=false
-    ) where {TG, TF}
-    if length(pbm_covar_indices) == 0
-        n_θP, n_MC = size(ζsP)
-        ϕm1 = g_apply_oop(ϕg, xM, ζsP, nothing, g, xMP; is_testmode)
-        # Reshape to (n_rows × 1 × n_cols) then repeat n_MC times along dim 2
-        ϕms = repeat(reshape(ϕm1, size(ϕm1, 1), 1, size(ϕm1, 2)), 1, n_MC, 1)        
-    else
-        n_cov, n_indiv = size(xM)
-        n_θP, n_MC = size(ζsP)
-        ζsPc = if eltype(xM) !== eltype(ζsP)
-            convert.(eltype(xM), ζsP[pbm_covar_indices,:]) 
-        else
-            ζsP[pbm_covar_indices,:] # know that ζsPc and xMP not modified no copy needed
-        end
-        # repeat driver columns each n_MC times
-        # repeat global parameters matrix n_indiv times
-        # to run the ML model once for n_MC x n_indiv inputs
-        xMP = vcat(repeat(xM, inner = SA.SA[1, n_MC]), repeat(ζsPc, 1, n_indiv))
-        ϕm_long = apply_model(g, xMP, ϕg; is_testmode)
-        ϕm = reshape(ϕm_long, :, n_MC, n_indiv)
-    end
-end
+"""
+    g_apply!(ϕms, ϕg, xM, g, is_testmode)
 
-# TODO remove, workaround for g that expects covariates AbstractVector{<:Number}
-function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
-    ζsP::AbstractMatrix{TF}, pbm_covar_indices, 
-    g::AbstractModelApplicator,
-    xMP::AbstractMatrix,
-    is_testmode::Bool,
-    ϕms_mcs2D_buffer = nothing, # only required for pbm_covar_indices not nothing
-    ) where {TG, TF}
-        # use only one MC sample but fake covariates (using zero g inputs)
-        n_indiv = size(ϕm,2)
-        n_cov = size(xM, 1)
-        n_covP = length(pbm_covar_indices)        
-        @assert size(xMP,1) == n_cov + n_covP
-        @inbounds for i in 1:n_indiv
-            # Copy xM block
-            # for each site i there are n_MC columns, j, with the same xM
-            for k in 1:n_cov
-                xMP[k, i] = xM[k, i]
-            end
-            # Fill pbm covariates block
-            for (k, idx) in enumerate(pbm_covar_indices)
-                xMP[n_cov + k, i] = zero(TG) #TG === TF ? ζsP[idx,i] : convert(TG, ζsP[idx,i])
-            end
-        end        
-        apply_model!(ϕm, g, @view(xMP[:,1:n_indiv]), ϕg; is_testmode) # allocates view
-        return nothing
-end
-function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
-    ζsP::AbstractMatrix{TF}, pbm_covar_indices::Nothing, 
-    g::AbstractModelApplicator,
-    xMP::AbstractMatrix,
-    is_testmode::Bool,
-    ϕms_mcs2D_buffer = nothing, # only required for pbm_covar_indices not nothing
-    ) where {TG, TF}
-        apply_model!(ϕm, g, xM, ϕg; is_testmode) # allocates view
-        return nothing
-end
-function g_apply!(ϕm::AbstractArray{TF,3}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG},
-    ζsP::AbstractMatrix{TF}, pbm_covar_indices::AbstractVector{<:Number},
-    g::AbstractModelApplicator, xMP::AbstractMatrix, is_testmode::Bool,
-    ϕms_mcs2D_buffer = reshape(ϕm, size(ϕm,1), :) # allocates 48 bytes for an escaping view, preallocate 
-    ) where {TG, TF}
-    update_xMP!(xMP, xM, ζsP, pbm_covar_indices)
-    #stack the n_indiv * n_MC and copy back to array afterwards, if view points to other
-    if pointer(parent(ϕms_mcs2D_buffer)) != pointer(parent(ϕm))
-        # if supplied a preallocated array (rather than using the default view) theń copy
-        copyto!(ϕms_mcs2D_buffer, ϕm) # in order to call apply_model only once, stack n_sites * n_MC
-    end
-    apply_model!(ϕms_mcs2D_buffer, g, xMP, ϕg; is_testmode)
-    if pointer(parent(ϕms_mcs2D_buffer)) != pointer(parent(ϕm))
-        copyto!(ϕm, ϕms_mcs2D_buffer) 
-    end
+Apply the ML model, g, with parameters ϕg to the site covariates, xM, and store 
+its outputs into ϕms (n_M x n_indiv). Population-parameter covariates do not enter g,
+but the per-site computation, see `expand_ϕm_linpopcovar!`.
+"""
+function g_apply!(ϕm::AbstractMatrix, ϕg::AbstractVector, xM::AbstractMatrix, 
+    g::AbstractModelApplicator, is_testmode::Bool)
+    apply_model!(ϕm, g, xM, ϕg; is_testmode)
     return nothing
-end
-function update_xMP!(xMP::AbstractMatrix{TG}, 
-    xM::AbstractMatrix{TG}, ζsP::AbstractMatrix{TF}, pbm_covar_indices::AbstractVector{<:Number}
-    ) where {TG, TF}
-    n_θP, n_MC = size(ζsP)
-    n_cov, n_indiv = size(xM)
-    n_covP = length(pbm_covar_indices)
-    @assert size(xMP) == ((n_cov + n_covP) , n_indiv * n_MC)
-    @inbounds for i in 1:n_indiv
-        for j in 1:n_MC
-            # Copy xM block
-            # for each site i there are n_MC columns, j, with the same xM
-            ic = (i-1)*n_MC + j
-            for k in 1:n_cov
-                xMP[k, ic] = xM[k, i]
-            end
-            # Fill pbm covariates block
-            for (k, idx) in enumerate(pbm_covar_indices)
-                xMP[n_cov + k, ic] = TG === TF ? ζsP[idx,j] : convert(TG, ζsP[idx,j])
-            end
-        end
-    end
-end
-
-function g_apply!(ϕm::AbstractMatrix{TF}, ϕg::AbstractVector{TG}, xM::AbstractMatrix{TG}, 
-    ζP::AbstractVector{TF}, pbm_covar_indices::AbstractVector{<:Number}, 
-    g::AbstractModelApplicator,
-    xMP::AbstractMatrix,
-    is_testmode::Bool,
-    ϕms_mcs2D_buffer = reshape(ϕm, size(ϕm,1), :) # allocates 48 bytes for an escaping view, preallocate 
-    ) where {TG, TF}
-    update_xMP!(xMP, xM, ζP, pbm_covar_indices) # ζP vector version
-    @assert size(xMP,2) == size(ϕm,2) # same number of sites
-    apply_model!(ϕm, g, xMP, ϕg; is_testmode)
-    return nothing
-end
-function update_xMP!(xMP::AbstractMatrix{TG}, 
-    xM::AbstractMatrix{TG}, ζP::AbstractVector{TF}, pbm_covar_indices::AbstractVector{<:Number}
-    ) where {TG, TF}
-    (n_θP,) = size(ζP)
-    n_cov, n_indiv = size(xM)
-    n_covP = length(pbm_covar_indices)
-    @assert size(xMP) == ((n_cov + n_covP) , n_indiv)
-    @inbounds for i in 1:n_indiv
-        # Copy xM block
-        for k in 1:n_cov
-            xMP[k, i] = xM[k, i]
-        end
-        # Fill pbm covariates block
-        for (k, idx) in enumerate(pbm_covar_indices)
-            xMP[n_cov + k, i] = (TG === TF) ? ζP[idx] : convert(TG, ζP[idx])
-        end
-    end
 end
 
 

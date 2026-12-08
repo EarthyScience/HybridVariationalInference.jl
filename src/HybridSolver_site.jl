@@ -206,14 +206,14 @@ function prepare_elbo_helpers(prob::AbstractHybridProblem; scenario=(),
     n_θM = length(par_templates.θM)
     cor_ends = get_hybridproblem_cor_ends(prob; scenario)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
-    n_M = get_numberof_MLinputs(approx_spec, par_templates.θM)
-    n_cov = get_hybridproblem_n_covar(prob; scenario)
-    pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
-    n_covP = length(pbm_covars)
+    # including coefficients of a LinearPopCovarApplicator, 
+    # taken from g, because a HybridProblem stores g independent of scenario
+    g, _ = get_hybridproblem_MLapplicator(prob; scenario)
+    n_M = get_numberof_MLinputs(approx_spec, par_templates.θM) + n_outputs_linpopcovar(g)
     n_obs, n_indiv_batch = size(y_o)
     # TODO rennamve to n_indiv
     h0 = prepare_elbo_helpers(
-        approx_spec, ϕc.ϕg, ϕc.ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_cov, n_covP, n_M, 
+        approx_spec, ϕc.ϕg, ϕc.ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M, 
         cor_ends, n_obs, kwargs...);
 end
 
@@ -342,8 +342,9 @@ end
 Predict the outputs of the ML model, g, with parameters `ϕc.ϕg`, i.e. a matrix
 (n_M x n_site) whose first n_θM rows are the locations of the site parameters, ζMs,
 at transformed scale.
-As with `NegLogDensity` and `NegElboFixϕgμI`, the inputs of PBM-parameter
-covariates are set to zero.
+With population-parameter covariates, g is a [`LinearPopCovarApplicator`](@ref),
+and the last n_θM*n_covP rows hold the coefficients of the linear dependence 
+on them. The locations correspond to zero residuals of these covariates.
 
 Without `data` or `dataloader`, predict for all training sites, with columns
 corresponding to `i_indiv_train`, so that the result can be used as fixed target in
@@ -369,12 +370,10 @@ function predict_point_ML(prob::AbstractHybridProblem, ϕc, dataloader; scenario
     is_testmode = true,
 )
     g, _ = get_hybridproblem_MLapplicator(prob; scenario)
-    n_covP = length(get_hybridproblem_pbmpar_covars(prob; scenario))
     ϕg = CA.getdata(ϕc.ϕg)
     mapreduce(hcat, dataloader) do data_batch
         xM = first(data_batch)
-        xMP = vcat(xM, zeros(eltype(xM), n_covP, size(xM, 2)))
-        apply_model(g, xMP, ϕg; is_testmode)
+        apply_model(g, xM, ϕg; is_testmode)
     end
 end
 

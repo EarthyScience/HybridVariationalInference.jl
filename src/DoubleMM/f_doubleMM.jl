@@ -137,17 +137,25 @@ function HVI.get_hybridproblem_MLapplicator(
     lowers, uppers = HVI.get_quantile_transformed(priors, transM)
     #n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
-    range_scaled = if approx_spec isa MeanUniScalingHVIApproxSpec
+    n_covP = length(get_hybridproblem_pbmpar_covars(prob; scenario))
+    is_linear = (n_covP > 0)
+    range_scaled = if (approx_spec isa MeanUniScalingHVIApproxSpec) || is_linear
         # TODO make this dependent on approx
+        # do not scale the coefficients of a LinearPopCovarApplicator
         1:length(θM)
     else
         nothing
     end
-    g = if (:use_rangescaling ∈ scen)
+    g_scaled = if (:use_rangescaling ∈ scen)
         RangeScalingModelApplicator(g_nomag, lowers, uppers, eltype(ϕ_g0); range_scaled)
     else
         NormalScalingModelApplicator(g_nomag, lowers, uppers, eltype(ϕ_g0); range_scaled)
     end
+    # population covariates require a LinearPopCovarApplicator. Its linear dependence 
+    # is added after scaling locations, 
+    # so that its mean across residuals equals the location at zero residuals
+    g = is_linear ? LinearPopCovarApplicator(g_scaled, length(θM), n_covP; 
+        b_width = one(eltype(ϕ_g0))) : g_scaled
     return g, ϕ_g0
 end
 

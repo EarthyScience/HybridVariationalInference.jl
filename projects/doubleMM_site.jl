@@ -992,9 +992,10 @@ function compare_ζcorrection(rng_seed = 118)
     # together with HVI
     hvi_scenarios = (
         hvi_batch10th_covar = Val((:covarK2,)),
+        hvi_batch10th_covar_lin = Val((:covarK2, :init2, :linear_popcovar)),
         hvi_batchall_covar = Val((:allsites, :covarK2)),
+        hvi_batchall_covar_lin = Val((:allsites, :covarK2, :linear_popcovar)),
         # hvi_batchall = Val((:allsites,)),
-        hvi_batch10th_covar2 = Val((:covarK2, :init2,)),
         hvi_batch10th = Val(()),
         hvi_neglectcor = Val((:neglect_cor,)),
         )
@@ -1085,7 +1086,7 @@ function compare_ζcorrection(rng_seed = 118)
     dfs_hvi = map(x -> x.df_hvi, prob_elbo_dfs);
     dfs_hvi_test = map(x -> x.df_hvi_test, prob_elbo_dfs);
     #
-    dfs_hvi_plot = dfs_hvi[(:hvi_neglectcor, :hvi_batch10th, :hvi_batch10th_covar)];
+    dfs_hvi_plot = dfs_hvi[(:hvi_neglectcor, :hvi_batch10th, :hvi_batch10th_covar_lin)];
     pair_plot_dfs_train = (dfs_hvi_plot) -> begin
         fig = pairplot(
             (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
@@ -1104,18 +1105,19 @@ function compare_ζcorrection(rng_seed = 118)
         save("intermediate/pairplots_train_cor.svg", fig_cor)
     end
     #
-    dfs_hvi_plot = dfs_hvi[(:hvi_batchall_covar, :hvi_batch10th_covar, :hvi_batch10th_covar2)];
+    #dfs_hvi_plot = dfs_hvi[(:hvi_batchall_covar, :hvi_batchall_covar_lin, :hvi_batch10th_covar, :hvi_batch10th_covar_lin)];
+    dfs_hvi_plot = dfs_hvi[(:hvi_batchall_covar_lin, :hvi_batch10th_covar_lin)];
     fig_train = pair_plot_dfs_train(dfs_hvi_plot)
     () -> begin
         save("intermediate/pairplots_train.svg", fig_train)
     end
     #
-    dfs_hvi_test_plot = dfs_hvi_test[(:hvi_batchall_covar, :hvi_batch10th_covar, :hvi_batch10th_covar2)];
+    dfs_hvi_test_plot = dfs_hvi_test[(:hvi_batchall_covar_lin, :hvi_batch10th_covar_lin)];
     fig_test = pairplot(
         (PairPlots.Series(DataFrame(chn12)[:,3:end], label=string(label))
         for (chn12, label) in zip(chnst12_test, keys(chnst12_test)))..., 
         (PairPlots.Series(df_hvi, label=string(label))
-        for (df_hvi, label) in zip(dfs_hvi_test, keys(dfs_hvi_test_plot)))..., 
+        for (df_hvi, label) in zip(dfs_hvi_test_plot, keys(dfs_hvi_test_plot)))..., 
         PairPlots.Truth(NamedTuple{map(Symbol, (keys(first(chnst12))...,))}(
             vcat(θP_true, vec(θMs_true[:,i_indiv_plot .+ n_indiv_train]))),
             label="True Value")            
