@@ -233,6 +233,7 @@ function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode::NegElboFixϕ
             # keep the penalty gradient, but use the ELBO cotangent at sites without fixed values
             for (i_inbatch, ii_indiv_train) in enumerate(i_indiv_train)
                 iszero(ii_indiv_train) || continue
+                # should not occur in serious code: its the gradient of non-training sites
                 # i_inbatch: indiv (column) within the batch, i.e. last dimension of ∂elbo_∂ϕqm
                 # k: fixed component (row) of the ML-model outputs, ϕm
                 # ∂elbo_∂ϕqm[:,:, i][k,:] -> ∂elbo_∂ϕqm[k,:, i]
