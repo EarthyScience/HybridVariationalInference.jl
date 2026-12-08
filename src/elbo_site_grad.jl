@@ -48,28 +48,23 @@ function grad_neg_elbo_sites(
     n_workers = 1, 
     executor::Transducers.Executor = Transducers.SequentialEx(),
 ) where NMC_ELBO
-    ϕms_buf = select_ϕms_buf(
-        elbo_helpers, loss_mode, sample_args.pbm_covar_indices, sample_args.g)
     if loss_mode isa NegLogDensity 
         NMC = 1 
         n_MC_val = Val(1)
     else
         NMC = NMC_ELBO
     end
-    h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms, xMP, dxMP
+    h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms
+    ϕms_buf = h.ϕms
     (;ϕg, ϕqP, ϕqI) = map(CA.getdata, ϕ)
     TF = eltype(ϕqP)
     (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
     @assert keys(indiv_args)[1] == :xM
     xM = indiv_args.xM; r2end = 2:length(indiv_args)
     nljoint_args_inds = NamedTuple{keys(indiv_args)[r2end]}(values(indiv_args)[r2end])
-    use_ϕm_matrix = isnothing(pbm_covar_indices)
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
-    # MAYBE implement global modifcation of mean individual parameters by covariates
-    #   and only run the ML model for mean parameters
-    # ϕms_buffer_key = :ϕms 
-    check_elbo_helpers(h, xM, pbm_covar_indices; n_ϕg = length(ϕg))
+    check_elbo_helpers(h, xM)
     n_cov, n_indiv_batch = size(xM)
     n_θP, n_MC = size(h.ζsP)
     @assert n_MC == NMC
@@ -82,10 +77,10 @@ function grad_neg_elbo_sites(
     gradh = !isempty(grad_elbo_helpers) ? grad_elbo_helpers : 
     #Test.@inferred prepare_gradelbo_helpers(
     prepare_gradelbo_helpers(
-        ϕqIc, selectdim(ϕms_buf, ndims(ϕms_buf), 1), h.ζsP, ϕg, ϕqPc, approx; 
-        pbm_covar_indices, n_workers, rP,
+        ϕqIc, view(ϕms_buf, :, 1), h.ζsP, ϕg, ϕqPc, approx; 
+        n_workers, rP,
         h, rnormMi = rnormPM.M[1], nljoint_args_indi,
-        n_indiv_train, n_indiv_batch, n_cov, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
+        n_indiv_train, n_indiv_batch, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
         n_MC_val)
     hw_channel = gradh.hw_channel
     #
@@ -93,7 +88,7 @@ function grad_neg_elbo_sites(
         set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
-    g_apply!(ϕms_buf, ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, h.xMP, is_testmode) 
+    g_apply!(ϕms_buf, ϕg, xM, g, is_testmode) 
     @assert all(isfinite, ϕms_buf)
     # replace fixed location components, and store the penalty gradient into their
     # cotangents, which are kept by set_∂elbo_∂ϕqm! below
@@ -124,7 +119,7 @@ function grad_neg_elbo_sites(
         dθsP = zero(TF) .* SA.SVector{axis_length(ax_θP)*NMC}(h.θsP), )
     # a1_ = first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
     # Test.@inferred cl(a1_)
-    ϕm_it = eachslice(ϕms_buf; dims = ndims(ϕms_buf))
+    ϕm_it = eachcol(ϕms_buf)
     # index-based rather than zip: zipping many per-individual iterators made the
     # iteration state heap-allocated
     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
@@ -144,13 +139,11 @@ function grad_neg_elbo_sites(
     set_∂elbo_∂logσ_ζP!(gradh.∂elbo_∂logσ_ζP, loss_mode)
     ∂elbo_∂ladJacTP = -one(TF)
     #
-    # pullback gradients of ϕqm -> gradh.dϕg and gradh.dζsP
-    gradh.pullback_g_apply!(
-        gradh.dϕg, gradh.∂elbo_∂ϕm_∂ζPresid, ϕms_buf, ∂elbo_∂ϕqm, 
-        ϕg, xM, h.ζsP_resid, pbm_covar_indices, g, is_testmode)
-    # with linear dependence on population covariates, they do not enter g but
-    # the per-site computation: add their summed cotangents across sites
-    add_drP_linpopcovar!(gradh.∂elbo_∂ϕm_∂ζPresid, gradh.drPvecs, rP, pbm_covar_indices)
+    # pullback gradients of ϕqm -> gradh.dϕg
+    gradh.pullback_g_apply!(gradh.dϕg, ϕms_buf, ∂elbo_∂ϕqm, ϕg, xM, g, is_testmode)
+    # population covariates do not enter g but the per-site computation: 
+    # sum their cotangents across sites
+    set_∂elbo_∂ϕm_∂ζPresid!(gradh.∂elbo_∂ϕm_∂ζPresid, gradh.drPvecs, rP, pbm_covar_indices)
     #
     # pullback gradients of ∂elbo_∂θP to ∂elbo_∂θP_∂ζP
     ∂elbo_∂θP_∂ζP = gradh.∂elbo_∂θP_∂ζP
@@ -164,7 +157,6 @@ function grad_neg_elbo_sites(
         )
     #
     # pullback gradients of ∂elbo_∂ζP, ∂elbo_∂ϕm_∂ζPresid, and ∂elbo_∂logσ_ζP to dϕqP
-    #TODO change/add gradh.∂elbo_∂ϕm_∂ζPresid to new matrix mulitply
     gradh.∂ζP .= ∂elbo_∂θP_∂ζP 
     #gradh.dμζP .= sum(gradh.∂ζP; dims=2)  # in forward broadcasted to each column
     sum!(gradh.dμζP, gradh.∂ζP) # same as line above but without allocating
@@ -195,22 +187,11 @@ function grad_neg_elbo_sites(
     NamedTuple{keys(ϕ)}((gradh.dϕg, gradh.dϕqPc, gradh.dϕqIc, )), gradh
 end
 
-# function _folds_mapreduce_nelboi_z(cl, helpers_indiv, rnormMs, nljoint_args_inds, ϕms::AbstractArray, 
-#     n_indiv_batch, executor, init)
-#     ϕm_it = eachslice(ϕms; dims = ndims(ϕms))
-#     # index-based rather than zip: zipping many per-individual iterators made the
-#     # iteration state heap-allocated
-#     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
-#     Folds.mapreduce(make_tuple_reducer(+), 1:n_indiv_batch, executor; init) do i
-#         cl((helpers_indiv[i], rnormMs[i], map(it -> it[i], nljoint_its), ϕm_it[i], i))
-#     end
-# end
-
 """
     set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode, n_θM, i_indiv_train)
 
 Copy the ELBO cotangents of the ML-model outputs from the shared array `dϕmvecs`
-(n_ϕmvec x n_indiv) into `∂elbo_∂ϕqm` (n_M x n_indiv or n_M x n_MC x n_indiv).
+(n_M x n_indiv) into `∂elbo_∂ϕqm` (n_M x n_indiv).
 
 In order to fit uncertainty components without overfitting the locations by the 
 ML model, g, `NegElboFixϕgμI` does not propagate the ELBO cotangent of 
@@ -224,32 +205,26 @@ are still optimized:
 function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, ::AbstractElboLossMode, n_θM, i_indiv_train)
     copyto!(∂elbo_∂ϕqm, dϕmvecs) 
 end
-function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractArray{T}, dϕmvecs, ::NegElboFixϕgμI{Nothing}, n_θM, 
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix{T}, dϕmvecs, ::NegElboFixϕgμI{Nothing}, n_θM, 
     i_indiv_train) where T
     copyto!(∂elbo_∂ϕqm, dϕmvecs) 
-    selectdim(∂elbo_∂ϕqm, 1, 1:n_θM) .= zero(T)
+    view(∂elbo_∂ϕqm, 1:n_θM, :) .= zero(T)
     ∂elbo_∂ϕqm
 end
-function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode::NegElboFixϕgμI{<:AbstractVector}, n_θM, 
-    i_indiv_train)
-    # same linear memory layout, but shape of ϕms
-    dϕms = reshape(dϕmvecs, size(∂elbo_∂ϕqm))
-    nd = ndims(∂elbo_∂ϕqm)
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix, dϕmvecs, 
+    loss_mode::NegElboFixϕgμI{<:AbstractVector}, n_θM, i_indiv_train)
     for k in axes(∂elbo_∂ϕqm, 1)
         if k ∈ loss_mode.i_fix
             # keep the penalty gradient, but use the ELBO cotangent at sites without fixed values
             for (i_inbatch, ii_indiv_train) in enumerate(i_indiv_train)
                 iszero(ii_indiv_train) || continue
                 # should not occur in serious code: its the gradient of non-training sites
-                # i_inbatch: indiv (column) within the batch, i.e. last dimension of ∂elbo_∂ϕqm
+                # i_inbatch: indiv (column) within the batch
                 # k: fixed component (row) of the ML-model outputs, ϕm
-                # ∂elbo_∂ϕqm[:,:, i][k,:] -> ∂elbo_∂ϕqm[k,:, i]
-                #   if there are MC samples, they are in the second dimension
-                selectdim(selectdim(∂elbo_∂ϕqm, nd, i_inbatch), 1, k) .= 
-                    selectdim(selectdim(dϕms, nd, i_inbatch), 1, k)
+                ∂elbo_∂ϕqm[k, i_inbatch] = dϕmvecs[k, i_inbatch]
             end
         else
-            selectdim(∂elbo_∂ϕqm, 1, k) .= selectdim(dϕms, 1, k)
+            view(∂elbo_∂ϕqm, k, :) .= view(dϕmvecs, k, :)
         end
     end
     ∂elbo_∂ϕqm
@@ -313,8 +288,8 @@ function (f::ForwardDiffGradNelboiZCl{KEYS})(tup) where KEYS
 end
 
 function forwarddiff_grad_nelboi_z!(hi, rnormM, 
-    nljoint_args_indi, ϕm::AbstractArray{TF,ND}, i::Int, cl::ForwardDiffGradNelboiZCl{KEYS, NMC},
-    omit_gradient=nothing) where {TF, ND, KEYS, NMC}
+    nljoint_args_indi, ϕm::AbstractVector{TF}, i::Int, cl::ForwardDiffGradNelboiZCl{KEYS, NMC},
+    omit_gradient=nothing) where {TF, KEYS, NMC}
     # need to calls to ForwardDiff.gradient! to avoid reshape
     # group arrays of same dimensionality (here grad_ϕm and grad_ϕqI) into a Vcat
     ax_ϕqI = CA.getaxes(cl.ϕqIc)[1]
@@ -343,6 +318,7 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
             ϕqI = subarray(hwi.θsP_ϕm_ϕqI_vv, Val(3))
             θsP, ϕm, ϕqI
         end
+        # need dϕmvecs and drPvecs for each MC, cannot reduce during return -> SArray
         copyto!(view(cl.dϕmvecs, :, i), grad_ϕm) 
         if isnothing(omit_gradient) 
             copyto_drP!(cl.drPvecs, hwi.grad_θsP_ϕm_ϕqI_vv, i)
@@ -440,107 +416,42 @@ function get_pullback_cl_sample_ζsP(::AbstractArray{TF}; n_θP, n_MC, sample_bu
     end
 end
 
+"""
+    get_pullback_g_apply(ϕg, ϕm_template; n_M, n_indiv)
+
+Return a closure `pullback_g_apply!(dϕg, ϕms, dϕms, ϕg, xM, g, is_testmode)` that
+computes the cotangent of the ML-model parameters, `dϕg`, given the cotangent 
+of its outputs, `dϕms` (n_M x n_indiv), by Enzyme.
+"""
 function get_pullback_g_apply(::AbstractArray{TG}, ::AbstractArray{TF}; 
-    n_θP, n_cov, n_covP, n_MC, n_indiv, n_M,
+    n_M, n_indiv,
     ) where {TG, TF}
-    xMP_ = Matrix{TG}(undef, (n_cov + n_covP), n_MC * n_indiv)
-    dxMP_ = similar(xMP_)
     ϕms_ = Matrix{TF}(undef, n_M, n_indiv)
-    ϕms_mcs_ = Array{TF,3}(undef, n_M, n_MC, n_indiv)
     dϕms_ = similar(ϕms_)
-    dϕms_mcs_ = similar(ϕms_mcs_)
-    #dζsP_ = Matrix{TF}(undef, n_θP, n_MC)
     #
-    function pullback_g_apply!(dϕg, dζsP_resid, ϕms, dϕm, ϕg, xM, ζsP_resid,
-                               pbm_covar_indices, g, is_testmode)
-        # ϕms_buffer = isnothing(pbm_covar_indices) ? ϕms_ : ϕms_mcs_
-        # dϕms_buffer = isnothing(pbm_covar_indices) ? dϕms_ : dϕms_mcs_
-        ϕms_buffer = ϕms isa AbstractMatrix ? ϕms_ : ϕms_mcs_
-        dϕms_buffer = ϕms isa AbstractMatrix ? dϕms_ : dϕms_mcs_
+    function pullback_g_apply!(dϕg, ϕms, dϕms, ϕg, xM, g, is_testmode)
         # assert that buffers were constructed with correct sizes
-        n_cov_f, n_site_f = size(xM)
-        n_covP_f = isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
-        n_MC_f = size(ζsP_resid,2)
-        @assert (n_cov, n_covP, n_MC, n_indiv) == (n_cov_f, n_covP_f, n_MC_f, n_site_f)
-        @assert size(dϕms_buffer) == size(dϕm)
-    
+        @assert size(dϕms_) == size(dϕms) == size(ϕms)
+        @assert size(xM, 2) == n_indiv
         fill!(dϕg,  zero(eltype(dϕg)))
-        fill!(dζsP_resid, zero(eltype(dζsP_resid))) # also output cotangent
-        fill!(dxMP_, zero(eltype(dxMP_)))
         # primal will be updated as in the forward, but shadow needs to be preserved
-        copyto!(ϕms_buffer, ϕms) # copy to avoid modifying ϕm (although should be the same)
-        copyto!(dϕms_buffer, dϕm) # copy to avoid modifying dϕm
-        #copyto!(dζsP_, dζsP) # output, does not need to be preserved
+        copyto!(ϕms_, ϕms) # copy to avoid modifying ϕm (although should be the same)
+        copyto!(dϕms_, dϕms) # copy to avoid modifying dϕm
         #
         Enzyme.autodiff(
             Enzyme.Reverse,
             #does not make SimpleChains work - currently cannot use SimpleChains
             #Enzyme.set_runtime_activity(Enzyme.Reverse), # TODO only activate for SimpleChains
             g_apply!,
-            Enzyme.Duplicated(ϕms_buffer, dϕms_buffer),
+            Enzyme.Duplicated(ϕms_, dϕms_),
             Enzyme.Duplicated(ϕg, dϕg),
             Enzyme.Const(xM),
-            Enzyme.Duplicated(ζsP_resid, dζsP_resid),
-            Enzyme.Const(pbm_covar_indices),
             Enzyme.Const(g),
-            Enzyme.Duplicated(xMP_, dxMP_),
             Enzyme.Const(is_testmode),
         )
     end
 end
 
-# two return values: primal and derivative 
-#   given coderiv dy, parameters and helpers
-# dϕm -> dϕg, dζsP
-function get_pullback_g_apply_ϕms_mcs2D_buffer(::AbstractArray{TG}, ::AbstractArray{TF}; 
-    n_θP, n_cov, n_covP, n_MC, n_indiv, n_M,
-    ) where {TG, TF}
-    xMP_ = Matrix{TG}(undef, (n_cov + n_covP), n_MC * n_indiv)
-    dxMP_ = similar(xMP_)
-    ϕms_ = Matrix{TF}(undef, n_M, n_indiv)
-    ϕms_mcs_ = Array{TF,3}(undef, n_M, n_MC, n_indiv)
-    dϕms_ = similar(ϕms_)
-    dϕms_mcs_ = similar(ϕms_mcs_)
-    #dζsP_ = Matrix{TF}(undef, n_θP, n_MC)
-    ϕms_mcs2D_buffer_ = Matrix{TF}(undef, n_M, n_MC * n_indiv)
-    dϕms_mcs2D_buffer_ = similar(ϕms_mcs2D_buffer_)
-    #
-    function pullback_g_apply_ϕms_mcs2D_buffer!(dϕg, dζsP, ϕms, dϕm, ϕg, xM, ζsP,
-                               pbm_covar_indices, g, is_testmode, ϕms_mcs2D_buffer)
-        ϕms_buffer = isnothing(pbm_covar_indices) ? ϕms_ : ϕms_mcs_
-        dϕms_buffer = isnothing(pbm_covar_indices) ? dϕms_ : dϕms_mcs_
-        # assert that buffers were constructed with correct sizes
-        n_cov_f, n_site_f = size(xM)
-        n_covP_f = isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
-        n_MC_f = size(ζsP,1)
-        @assert (n_cov, n_covP, n_MC, n_indiv) == (n_cov_f, n_covP_f, n_MC_f, n_site_f)
-        @assert size(dϕms_buffer) == size(dϕm)
-        @assert size(ϕms_mcs2D_buffer_) == size(ϕms_mcs2D_buffer)
-    
-        fill!(dϕg,  zero(eltype(dϕg)))
-        fill!(dζsP, zero(eltype(dζsP))) # also output cotangent
-        fill!(dxMP_, zero(eltype(dxMP_)))
-        fill!(dϕms_mcs2D_buffer_, zero(eltype(dϕms_mcs2D_buffer_)))
-        # primal will be updated as in the forward, but shadow needs to be preserved
-        copyto!(ϕms_buffer, ϕms) # copy to avoid modifying ϕm (although should be the same)
-        copyto!(dϕms_buffer, dϕm) # copy to avoid modifying dϕm
-        #copyto!(dζsP_, dζsP) # output, does not need to be preserved
-        copyto!(ϕms_mcs2D_buffer_, ϕms_mcs2D_buffer) # copy to avoid modifying dϕm
-        #
-        Enzyme.autodiff(
-            Enzyme.Reverse, g_apply!,
-            Enzyme.Duplicated(ϕms_buffer, dϕms_buffer),
-            Enzyme.Duplicated(ϕg, dϕg),
-            Enzyme.Const(xM),
-            Enzyme.Duplicated(ζsP, dζsP),
-            Enzyme.Const(pbm_covar_indices),
-            Enzyme.Const(g),
-            Enzyme.Duplicated(xMP_, dxMP_),
-            Enzyme.Const(is_testmode),
-            Enzyme.Duplicated(ϕms_mcs2D_buffer_, dϕms_mcs2D_buffer_),
-        )
-    end
-end
 
 function get_pullback_cl_transformζ!(::AbstractArray{TF};  n_θ, n_MC) where {TF}
     θs_buffer = Matrix{TF}(undef, n_θ, n_MC)
@@ -568,36 +479,33 @@ function get_pullback_cl_transformζ!(::AbstractArray{TF};  n_θ, n_MC) where {T
 end
 
 function prepare_gradelbo_helpers(
-    ϕqIc, ϕm::AbstractArray{TF,ND}, θsP,
+    ϕqIc, ϕm::AbstractVector{TF}, θsP,
     ϕg::AbstractVector{TG}, ϕqPc::AbstractVector{TF},
     approx::AbstractHVIApproximation; 
-    pbm_covar_indices, n_workers,
+    n_workers,
     rP = nothing, # template of residuals of population covariates for LinearPopCovarApplicator
     h, rnormMi, nljoint_args_indi,
-    n_indiv_train, n_indiv_batch, n_cov, cor_ends,
+    n_indiv_train, n_indiv_batch, cor_ends,
     transP::Stacked, transM::Stacked,
     nljoint_args_fix,
     loss_mode::AbstractElboLossMode,
     n_MC_val::Val{NMC_ELBO},
     max_diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
-    ) where {TG, TF, ND, NMC_ELBO, chunk}
+    ) where {TG, TF, NMC_ELBO, chunk}
     if loss_mode isa NegLogDensity 
         NMC = 1 
         n_MC_val = Val(1)
     else
         NMC = NMC_ELBO
     end
-    local hi1, ax_θP, ax_θM, n_covP, n_ϕmvec, n_θP, n_MC, n_M
+    local hi1, ax_θP, ax_θM, n_θP, n_MC, n_M
     hi1 = h.helpers_indiv[1]
     ax_θP = get_axis_θP(nljoint_args_fix.f!)
     ax_θM = get_axis_θM(nljoint_args_fix.f!)
-    use_ϕm_vector = (ND == 1)
-    n_covP =  isnothing(pbm_covar_indices) ? 0 : length(pbm_covar_indices)
-    n_ϕmvec = length(ϕm) #use_ϕm_matrix ? n_M : n_M * n_MC
     n_θP, n_MC = size(θsP)
     @assert n_MC == NMC
     @assert n_θP == axis_length(ax_θP)
-    n_M = size(ϕm,1)
+    n_M = length(ϕm)
     # To sync across procs/threads, use a Channel 
     # https://juliafolds2.github.io/OhMyThreads.jl/stable/literate/tls/tls/#The-safe-way:-Channel
     #    
@@ -619,9 +527,10 @@ function prepare_gradelbo_helpers(
         cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, loss_mode, CA.getaxes(ϕqIc)[1], )
     θsP_ϕm_ϕqI_vv1 = θsP_ϕm_ϕqI_vv(θsP,ϕm,ϕqIc,rP)
     n_rP = isnothing(rP) ? 0 : length(rP)
-    # n_M >= n_θM but not static
+    # chunk size from compile-time lengths for type inference: a lower bound of the 
+    # input length, because n_M >= n_θM and the n_rP residuals are not static
     diffchunks_elbo_vv = ForwardDiff.Chunk(min(chunk, 
-        axis_length(ax_θP)*NMC + axis_length(ax_θM)*(use_ϕm_vector ? 1 : NMC) + axis_length(CA.getaxes(ϕqIc)[1]) + n_rP))
+        axis_length(ax_θP)*NMC + axis_length(ax_θM) + axis_length(CA.getaxes(ϕqIc)[1])))
     # https://juliadiff.org/ForwardDiff.jl/stable/user/advanced/#Custom-tags-and-tag-checking
     function grad_conf_nelbo_vv() 
         cfg = ForwardDiff.GradientConfig(nelboiz_vv, θsP_ϕm_ϕqI_vv1, diffchunks_elbo_vv,
@@ -656,7 +565,7 @@ function prepare_gradelbo_helpers(
         ∂elbo_∂ϕm_∂ζPresid = similar(θsP),
         ∂elbo_∂logσ_ζP = Vector{TF}(undef, size(θsP,1)),
         ∂elbo_∂θP_∂ζP = Matrix{TF}(undef, size(θsP)),
-        ∂elbo_∂ϕqm = Array{TF}(undef, size(ϕm)..., n_indiv_batch),
+        ∂elbo_∂ϕqm = Matrix{TF}(undef, n_M, n_indiv_batch),
         ∂ζP = similar(θsP),
         dμζP = Vector{TF}(undef, n_θP),
         dζsP_resid = similar(θsP), 
@@ -664,10 +573,9 @@ function prepare_gradelbo_helpers(
         pullback_cl_sample_ζsP! = get_pullback_cl_sample_ζsP(CA.getdata(ϕqPc); 
             n_θP, n_MC, sample_buffers = h.sample_buffers),
         pullback_cl_transformζsP! = get_pullback_cl_transformζ!(CA.getdata(ϕqPc); n_θ = n_θP, n_MC),
-        pullback_g_apply! = get_pullback_g_apply(
-            ϕg, ϕqPc; n_θP, n_cov, n_covP, n_MC, n_indiv = n_indiv_batch, n_M),
+        pullback_g_apply! = get_pullback_g_apply(ϕg, ϕqPc; n_M, n_indiv = n_indiv_batch),
         # SharedArrays last because of problems with ReferenceRevision
-        dϕmvecs = SharedArrays.SharedArray{TF}(n_ϕmvec, n_indiv_batch), 
+        dϕmvecs = SharedArrays.SharedArray{TF}(n_M, n_indiv_batch), 
         drPvecs = isnothing(rP) ? nothing : SharedArrays.SharedArray{TF}(n_rP, n_indiv_batch), 
         #dθsP = SharedArrays.SharedArray{TF}(n_θP, n_MC), 
     )
@@ -692,17 +600,28 @@ end
     copyto!(view(drPvecs, :, i), subarray(grad_vv, Val(4)))
 
 """
-    add_drP_linpopcovar!(dζsP_resid, drPvecs, rP, pbm_covar_indices)
+    set_∂elbo_∂ϕm_∂ζPresid!(dζsP_resid, drPvecs, rP, pbm_covar_indices)
 
-Add the cotangents of the residuals of population covariates, summed across sites
-of `drPvecs` (n_covP*n_MC x n_indiv), to rows `pbm_covar_indices` of `dζsP_resid`.
-Do nothing without linear dependence on population covariates (rP is nothing).
+Set the cotangents of the residuals of population parameters, `dζsP_resid` (n_θP x n_MC),
+that arise from the linear dependence of the ML-model outputs on population covariates:
+the cotangents of the residuals of population covariates summed across sites
+of `drPvecs` (n_covP*n_MC x n_indiv) in rows `pbm_covar_indices`, and zero otherwise.
 """
-add_drP_linpopcovar!(dζsP_resid, drPvecs, ::Nothing, pbm_covar_indices) = dζsP_resid
-function add_drP_linpopcovar!(dζsP_resid, drPvecs, rP::AbstractMatrix, pbm_covar_indices)
+function set_∂elbo_∂ϕm_∂ζPresid!(dζsP_resid::AbstractArray{T}, drPvecs, ::Nothing, 
+    pbm_covar_indices) where T
+    fill!(dζsP_resid, zero(T))
+end
+function set_∂elbo_∂ϕm_∂ζPresid!(dζsP_resid::AbstractArray{T}, drPvecs, rP::AbstractMatrix, 
+    pbm_covar_indices) where T
+    # need to sum across MCs
+    fill!(dζsP_resid, zero(T))
     n_covP, n_MC = size(rP)
-    @inbounds for i in axes(drPvecs, 2), j in 1:n_MC, (c, idx) in enumerate(pbm_covar_indices)
-        dζsP_resid[idx, j] += drPvecs[(j-1)*n_covP + c, i]
+    for i in axes(drPvecs, 2)
+        # cotangents of rP of indiv i, stored column-major as in rP
+        drP = reshape(view(drPvecs, :, i), n_covP, n_MC)
+        @inbounds for i_MC in 1:n_MC, (ii_covar, coar_ind) in enumerate(pbm_covar_indices)
+            dζsP_resid[coar_ind, i_MC] += drP[ii_covar, i_MC]
+        end
     end
     dζsP_resid
 end

@@ -82,26 +82,12 @@ function get_numberof_inputs_outputs(prob; scenario)
     (;θM) = get_hybridproblem_par_templates(prob; scenario)
     #n_out = length(θM)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
-    n_output = get_numberof_MLinputs(approx_spec, θM)
-    if is_linear_popcovar(; scenario) 
-        # population covariates are not inputs, but g predicts the coefficients
-        # of a linear dependence of the locations on them, see LinearPopCovarApplicator
-        n_input = n_covar
-        n_output += length(θM) * n_pbm_covars
-    else
-        n_input = n_covar + n_pbm_covars
-    end
+    # population-parameter covariates are not inputs, but g predicts the coefficients
+    # of a linear dependence of the locations on them, see LinearPopCovarApplicator
+    n_input = n_covar
+    n_output = get_numberof_MLinputs(approx_spec, θM) + length(θM) * n_pbm_covars
     (;n_input, n_output)
 end
-
-"""
-    is_linear_popcovar(; scenario)
-
-Whether the ML model, g, models the dependence of the individual parameters
-on the population-parameter covariates linearly, by a [`LinearPopCovarApplicator`](@ref).
-`true` if `:linear_popcovar ∈ scenario`.
-"""
-is_linear_popcovar(; scenario::Val{scen}) where scen = :linear_popcovar ∈ scen
 
 
 
