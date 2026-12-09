@@ -87,7 +87,7 @@ function neg_elbo_sites!(
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
     # residuals of population covariates for linear dependence, or nothing
-    rP = view_rP_linpopcovar(h.ζsP_resid, pbm_covar_indices, g)
+    ζsP_resid_cov = view_rP_linpopcovar(h.ζsP_resid, pbm_covar_indices, g)
     g_apply!(ϕms_buf, ϕg, xM, g, is_testmode)
     penalty_μfix = fix_ϕms_μ!(ϕms_buf, loss_mode, n_indiv_train, indiv_args.i_indiv_train)
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
@@ -104,7 +104,7 @@ function neg_elbo_sites!(
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
         nljoint_args_indi = name_tuple(nljoint_args_indi_tup, keys_nljoint_args_indi_val)
         compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, 
-        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, rP) 
+        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, ζsP_resid_cov) 
     end
     #res_site = map(compute_nelboi_z!, loss_mode, h.helpers_indiv, rnormPM.M, i_sites_train, ϕm_it)
     #MAYBE: distributed mapreduce: 
@@ -161,19 +161,19 @@ view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, g) = error(
     "g to be a LinearPopCovarApplicator, but got a $(nameof(typeof(g))).")
 
 """
-    expand_ϕm_linpopcovar!(ϕm_mc, ϕm, rP, n_θM)
+    expand_ϕm_linpopcovar!(ϕm_mc, ϕm, ζsP_resid_cov, n_θM)
 
 Compute the ML-model outputs of a site for each MC sample for a 
-`LinearPopCovarApplicator`. `ϕm` holds the outputs, g₀ (n_M), followed by the 
-coefficients, B (n_θM x n_covP, column-major), and rP holds the residuals 
+`LineaζsP_resid_covopCovarApplicator`. `ϕm` holds the outputs, g₀ (n_M), followed by the 
+coefficients, B (n_θM x n_covP, column-major), and ζsP_resid_cov holds the residuals 
 of the population covariates (n_covP x n_MC).
-Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θM] + B rP[:,j]
+Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θM] + B ζsP_resid_cov[:,j]
 and the other rows repeating g₀.
-If rP is nothing, i.e. without linear dependence on population covariates, return ϕm.
+If ζsP_resid_cov is nothing, i.e. without linear dependence on population covariates, return ϕm.
 """
 expand_ϕm_linpopcovar!(ϕm_mc, ϕm, ::Nothing, n_θM) = ϕm
-function expand_ϕm_linpopcovar!(ϕm_mc, ϕm::AbstractVector, rP::AbstractMatrix, n_θM)
-    n_covP, n_MC = size(rP)
+function expand_ϕm_linpopcovar!(ϕm_mc, ϕm::AbstractVector, ζsP_resid_cov::AbstractMatrix, n_θM)
+    n_covP, n_MC = size(ζsP_resid_cov)
     n_M = length(ϕm) - n_θM * n_covP
     @assert n_M >= n_θM
     ϕm_s = view(ϕm_mc, 1:n_M, 1:n_MC)
@@ -186,7 +186,7 @@ function expand_ϕm_linpopcovar!(ϕm_mc, ϕm::AbstractVector, rP::AbstractMatrix
         end
         # modify the location rows k (1:n_θM) by adding B*r_j
         for c in 1:n_covP, k in 1:n_θM
-            ϕm_s[k,j] += B[k,c] * rP[c,j]
+            ϕm_s[k,j] += B[k,c] * ζsP_resid_cov[c,j]
         end
     end
     ϕm_s
@@ -262,9 +262,9 @@ name_tuple(tup, ::Val{KEYS}) where KEYS = NamedTuple{KEYS}(tup)
 function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::AbstractHVIApproximation,
     rnormM, nljoint_args_indi, ϕm_g::AbstractArray, ϕqIc::AbstractArray, θsP, 
     cor_endsM, transM, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int, 
-    rP = nothing) 
+    ζsP_resid_cov = nothing) 
     # ϕm_g: outputs of g for the site (vector)
-    # rP: residuals of population covariates (n_covP x n_MC) for a 
+    # ζsP_resid_cov: residuals of population covariates (n_covP x n_MC) for a 
     #     LinearPopCovarApplicator, or nothing
     # ϕm: vector without population covariates - constant across MC
     #     Matrix (n_M x n_MC) with population covariates - differs across MC
@@ -274,7 +274,7 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
         template = eltype(ϕqIc) <: ForwardDiff.Dual ? ϕqIc : θsP
         hi = map_leaves_nt(x -> x isa PAT.DiffCache ? PAT.get_tmp(x, template) : x, hi)
     end
-    ϕm = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, rP, size(hi.ζsM, 1))
+    ϕm = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, size(hi.ζsM, 1))
     #ζsM, logσ_ζM, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθM::AbstractVector
     set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm, cor_endsM, hi.sample_buffers)
     exp_ladJacTM = transformζ!(hi.θsM, transM, hi.ζsM)  # return value captures ladJacT
