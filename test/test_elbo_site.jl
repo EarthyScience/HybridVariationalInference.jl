@@ -458,10 +458,10 @@ end
     gradh2 = @inferred CP.prepare_gradelbo_helpers(inputs.ϕqIc, inputs.ϕm, inputs.θsP, ϕg, ϕqPc, approx; 
         n_workers=1, ζsP_resid_cov = ζsP_resid_cov2,
         h=h2, rnormMi = rnormPM.M[1], nljoint_args_indi=nljoint_args_ind1,
-        n_indiv_train = n_indiv_batch, n_indiv_batch, cor_ends, transP, transM, nljoint_args_fix, loss_mode, n_MC_val);
+        n_indiv_train = n_indiv_batch, n_batchmax = n_indiv_batch, cor_ends, transP, transM, nljoint_args_fix, loss_mode, n_MC_val);
     hw_channel = gradh2.hw_channel;
     # alternative: invoke forwarddiff_grad_nelboi_z! with ϕqIc_ and θsP_ as views,
-    # passing dϕmvecs as the plain array. The views are created once *outside* the
+    # passing dϕm_shared as the plain array. The views are created once *outside* the
     # measured region so that their construction is not counted by @allocated.
     function loop_forwarddiff_grad_nelboi_z(n, hi, rnormM, nljoint_args_indi, ϕm_, i, cl, omit_gradient)
         for _ in 1:n
@@ -472,7 +472,7 @@ end
     ϕm_   = view(inputs, Val(:ϕm))
     ϕqIc_ = view(inputs, Val(:ϕqIc))
     θsP_  = view(inputs, Val(:θsP))
-    dϕmvecs = gradh2.dϕmvecs
+    dϕm_shared = gradh2.dϕm_shared
     dθsP = gradh2.dθsP
     # need to set θsP_ and ϕqIc_ in hw_channel to pass to 
     CP.with_each_channel_element(gradh2.hw_channel) do hwi_tup
@@ -482,7 +482,7 @@ end
         CP.copyto_rP_vv!(hwi.θsP_ϕm_ϕqI_vv, ζsP_resid_cov2)
     end
     cl = HVI.ForwardDiffGradNelboiZCl(
-        approx, ϕqIc, gradh2.dϕmvecs, gradh2.hw_channel, cor_ends.M, transM,
+        approx, ϕqIc, gradh2.dϕm_shared, gradh2.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_ind1)), nljoint_args_fix, n_indiv_batch, loss_mode, n_MC_val,
         gradh2.drPvecs)    
    function alloc_forwarddiff_grad_nelboi_z(hi, rnormM, nljoint_args_indi, ϕm_, i, cl)
@@ -494,11 +494,11 @@ end
     alloc_forwarddiff_grad_nelboi_z(h21, rnormPM.M[1], nljoint_args_ind1, ϕm_, 1, cl)
 
     #@usingany Cthulhu
-    #@descend_code_warntype tmp_g(h21, rnormM1, nljoint_args_ind1, inputs, 1, dϕmvecs, nothing, hw_channel)
-    #@descend_code_warntype tmp_g2(h21, rnormM1, nljoint_args_ind1, inputs, 1, dϕmvecs, nothing, hw_channel)
+    #@descend_code_warntype tmp_g(h21, rnormM1, nljoint_args_ind1, inputs, 1, dϕm_shared, nothing, hw_channel)
+    #@descend_code_warntype tmp_g2(h21, rnormM1, nljoint_args_ind1, inputs, 1, dϕm_shared, nothing, hw_channel)
     #@usingany BenchmarkTools
-    #@benchmark tmp_g($h21, $rnormM1, $nljoint_args_ind1, $inputs, 1, $dϕmvecs, true, $hw_channel)
-    #@profview_allocs loop_forwarddiff_grad_nelboi_z(10_000, h21, approx, rnormM1, nljoint_args_ind1, 1,  ϕm_, ϕqIc_, θsP_, dϕmvecs, dθsP,   hw_channel,          nothing,       cor_ends.M, transM,         nljoint_args_fix, n_MC_val)
+    #@benchmark tmp_g($h21, $rnormM1, $nljoint_args_ind1, $inputs, 1, $dϕm_shared, true, $hw_channel)
+    #@profview_allocs loop_forwarddiff_grad_nelboi_z(10_000, h21, approx, rnormM1, nljoint_args_ind1, 1,  ϕm_, ϕqIc_, θsP_, dϕm_shared, dθsP,   hw_channel,          nothing,       cor_ends.M, transM,         nljoint_args_fix, n_MC_val)
 
     approx2 = MeanHVIApproximation()
     hiM1 = h0M.helpers_indiv[1]

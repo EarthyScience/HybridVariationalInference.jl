@@ -69,11 +69,12 @@ function neg_elbo_sites!(
 ) 
     # for AD do not put it into closure
     h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms
-    ϕms_buf = h.ϕms
     (;ϕg, ϕqP, ϕqI) = ϕ
     (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
     @assert keys(indiv_args)[1] == :xM
     xM = indiv_args.xM; r2end = 2:length(indiv_args)
+    n_indiv_batch = size(xM,2)
+    ϕms_buf = view(h.ϕms, :, 1:n_indiv_batch)
     nljoint_args_inds = NamedTuple{keys(indiv_args)[r2end]}(values(indiv_args)[r2end])
     @assert size(rnormPM.P) == size(h.ζsP)
     use_dc = h.helpers_indiv[1].ζsM isa PAT.DiffCache
@@ -97,8 +98,7 @@ function neg_elbo_sites!(
     template = ϕqI # only important for gradient
     θsP = h.θsP
     keys_nljoint_args_indi_val = Val(keys(nljoint_args_inds))
-    n_indiv_batch = size(h.ϕms,2)
-
+    n_indiv_batch = size(xM,2)
     # closure with θsP, n_indiv_batch, approx, transM
     function compute_nelboi_z_cl!(hi, rnormM, nljoint_args_indi_tup, ϕm) 
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
@@ -114,7 +114,7 @@ function neg_elbo_sites!(
     # index-based rather than zip: zipping many per-individual iterators made the
     # iteration state heap-allocated
     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
-    elbo_z = mapreduce(+, eachindex(h.helpers_indiv)) do i
+    elbo_z = mapreduce(+, 1:size(ϕms_buf,2)) do i
         compute_nelboi_z_cl!(h.helpers_indiv[i], rnormPM.M[i], map(it -> it[i], nljoint_its), ϕm_it[i])
     end
     # elbo_z = _mapreduce_nelboi_z(compute_nelboi_z_cl!, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf)
@@ -457,9 +457,10 @@ function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix)
     @assert size(h.ζsP) == (n_θP, n_MC )
     @assert size(h.θsP) == (n_θP, n_MC )
     @assert size(h.logσ_ζP) == (n_θP,)
-    @assert size(h.ϕms) == (n_M, n_indiv)
+    @assert size(h.ϕms,1) == n_M
+    @assert size(h.ϕms,2) >= n_indiv
     #
-    @assert length(h.helpers_indiv) == n_indiv
+    @assert length(h.helpers_indiv) >= n_indiv
     hi = h.helpers_indiv[1]
     n_θM = size(hi.ζsM.du, 1)
     n_obs = size(hi.y.du, 1)

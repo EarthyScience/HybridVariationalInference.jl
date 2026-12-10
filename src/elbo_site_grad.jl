@@ -55,17 +55,19 @@ function grad_neg_elbo_sites(
         NMC = NMC_ELBO
     end
     h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms
-    ϕms_buf = h.ϕms
+    xM = indiv_args.xM; r2end = 2:length(indiv_args)
+    n_cov, n_indiv_batch = size(xM)
+    n_batchmax = size(h.ϕms,2) 
+    # TODO only create view if n_indiv_batch is smaller than n_batchmax
+    ϕms_buf = @view(h.ϕms[:,1:n_indiv_batch])
     (;ϕg, ϕqP, ϕqI) = map(CA.getdata, ϕ)
     TF = eltype(ϕqP)
     (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
     @assert keys(indiv_args)[1] == :xM
-    xM = indiv_args.xM; r2end = 2:length(indiv_args)
     nljoint_args_inds = NamedTuple{keys(indiv_args)[r2end]}(values(indiv_args)[r2end])
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
     check_elbo_helpers(h, xM)
-    n_cov, n_indiv_batch = size(xM)
     n_θP, n_MC = size(h.ζsP)
     @assert n_MC == NMC
     ax_θP = get_axis_θP(nljoint_args_fix.f!)
@@ -80,10 +82,12 @@ function grad_neg_elbo_sites(
         ϕqIc, view(ϕms_buf, :, 1), h.ζsP, ϕg, ϕqPc, approx; 
         n_workers, ζsP_resid_cov,
         h, rnormMi = rnormPM.M[1], nljoint_args_indi,
-        n_indiv_train, n_indiv_batch, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
+        n_indiv_train, n_batchmax, cor_ends, transP, transM, nljoint_args_fix, loss_mode,
         n_MC_val)
     hw_channel = gradh.hw_channel
     #
+    ∂elbo_∂ϕqm = @view(gradh.∂elbo_∂ϕqm[:,1:n_indiv_batch])
+    dϕm_shared = @view(gradh.dϕm_shared[:,1:n_indiv_batch])
     if length(h.μζP) != 0
         set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
         h.ζsP .= h.μζP .+ h.ζsP_resid
@@ -94,7 +98,7 @@ function grad_neg_elbo_sites(
     # cotangents, which are kept by set_∂elbo_∂ϕqm! below
     n_θM = axis_length(ax_θM)
     fix_ϕms_μ!(ϕms_buf, loss_mode, n_indiv_train, indiv_args.i_indiv_train, 
-        gradh.∂elbo_∂ϕqm)
+        ∂elbo_∂ϕqm)
     ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
     #
     # parallel ForwardDiffGradient through forwarddiff_grad_nelboi_z!
@@ -109,7 +113,7 @@ function grad_neg_elbo_sites(
         copyto_rP_vv!(hwi.θsP_ϕm_ϕqI_vv, ζsP_resid_cov)
     end
     cl = ForwardDiffGradNelboiZCl(
-        approx, ϕqIc, gradh.dϕmvecs, gradh.hw_channel, cor_ends.M, transM,
+        approx, ϕqIc, dϕm_shared, gradh.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_inds)), nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val,
         gradh.drPvecs)    
         # _a1 = Test.@inferred first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
@@ -129,8 +133,7 @@ function grad_neg_elbo_sites(
     # res = _folds_mapreduce_nelboi_z(cl, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf, 
     #     n_indiv_batch, executor, init)
     # copy SharedArray into preallocated plain array for ∂elbo_∂θP
-    ∂elbo_∂ϕqm = gradh.∂elbo_∂ϕqm 
-    set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, gradh.dϕmvecs, loss_mode, n_θM, indiv_args.i_indiv_train)
+    set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕm_shared, loss_mode, n_θM, indiv_args.i_indiv_train)
     # copy StaticVector into preallocated ComponentVector
     ∂elbo_∂θP = gradh.∂elbo_∂θP
     copyto!(∂elbo_∂θP, res.dθsP)
@@ -188,9 +191,9 @@ function grad_neg_elbo_sites(
 end
 
 """
-    set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, loss_mode, n_θM, i_indiv_train)
+    set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕm_shared, loss_mode, n_θM, i_indiv_train)
 
-Copy the ELBO cotangents of the ML-model outputs from the shared array `dϕmvecs`
+Copy the ELBO cotangents of the ML-model outputs from the shared array `dϕm_shared`
 (n_M x n_indiv) into `∂elbo_∂ϕqm` (n_M x n_indiv).
 
 In order to fit uncertainty components without overfitting the locations by the 
@@ -202,16 +205,16 @@ are still optimized:
   which have been set to the penalty gradient by `fix_ϕms_μ!`, except for sites
   without fixed values (see `NegElboFixϕgμI`). 
 """
-function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕmvecs, ::AbstractElboLossMode, n_θM, i_indiv_train)
-    copyto!(∂elbo_∂ϕqm, dϕmvecs) 
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm, dϕm_shared, ::AbstractElboLossMode, n_θM, i_indiv_train)
+    copyto!(∂elbo_∂ϕqm, dϕm_shared) 
 end
-function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix{T}, dϕmvecs, ::NegElboFixϕgμI{Nothing}, n_θM, 
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix{T}, dϕm_shared, ::NegElboFixϕgμI{Nothing}, n_θM, 
     i_indiv_train) where T
-    copyto!(∂elbo_∂ϕqm, dϕmvecs) 
+    copyto!(∂elbo_∂ϕqm, dϕm_shared) 
     view(∂elbo_∂ϕqm, 1:n_θM, :) .= zero(T)
     ∂elbo_∂ϕqm
 end
-function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix, dϕmvecs, 
+function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix, dϕm_shared, 
     loss_mode::NegElboFixϕgμI{<:AbstractVector}, n_θM, i_indiv_train)
     for k in axes(∂elbo_∂ϕqm, 1)
         if k ∈ loss_mode.i_fix
@@ -221,10 +224,10 @@ function set_∂elbo_∂ϕqm!(∂elbo_∂ϕqm::AbstractMatrix, dϕmvecs,
                 # should not occur in serious code: its the gradient of non-training sites
                 # i_inbatch: indiv (column) within the batch
                 # k: fixed component (row) of the ML-model outputs, ϕm
-                ∂elbo_∂ϕqm[k, i_inbatch] = dϕmvecs[k, i_inbatch]
+                ∂elbo_∂ϕqm[k, i_inbatch] = dϕm_shared[k, i_inbatch]
             end
         else
-            view(∂elbo_∂ϕqm, k, :) .= view(dϕmvecs, k, :)
+            view(∂elbo_∂ϕqm, k, :) .= view(dϕm_shared, k, :)
         end
     end
     ∂elbo_∂ϕqm
@@ -260,7 +263,7 @@ Callable to make deliver arguments that do not differ by individual to Foldl.map
 struct ForwardDiffGradNelboiZCl{KEYS, NMC, TA, Tϕq, TD, THWC, TC, TM, TAF, LM, TR}
     approx::TA
     ϕqIc::Tϕq   # TODO remove from closure, provided with preallocated VcatVecViews
-    dϕmvecs::TD
+    dϕm_shared::TD
     hw_channel::THWC
     cor_endsM::TC
     transM::TM
@@ -272,9 +275,9 @@ struct ForwardDiffGradNelboiZCl{KEYS, NMC, TA, Tϕq, TD, THWC, TC, TM, TAF, LM, 
     n_MC_val::Val{NMC}
     drPvecs::TR # nothing or cotangents of population covariate residuals (n_covP*n_MC x n_indiv)
 end
-function ForwardDiffGradNelboiZCl(approx, ϕqIc, dϕmvecs, hw_channel, cor_endsM, transM,
+function ForwardDiffGradNelboiZCl(approx, ϕqIc, dϕm_shared, hw_channel, cor_endsM, transM,
     keys_nljoint_args_indi, nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val)
-    ForwardDiffGradNelboiZCl(approx, ϕqIc, dϕmvecs, hw_channel, cor_endsM, transM,
+    ForwardDiffGradNelboiZCl(approx, ϕqIc, dϕm_shared, hw_channel, cor_endsM, transM,
         keys_nljoint_args_indi, nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val, nothing)
 end
 function (f::ForwardDiffGradNelboiZCl{KEYS})(tup) where KEYS
@@ -294,14 +297,14 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
     # group arrays of same dimensionality (here grad_ϕm and grad_ϕqI) into a Vcat
     ax_ϕqI = CA.getaxes(cl.ϕqIc)[1]
     ax_ϕP = get_axis_θP(cl.nljoint_args_fix.f!)
-    n_indiv = size(cl.dϕmvecs,2)
+    n_indiv = size(cl.dϕm_shared,2)
     with_channel_element(cl.hw_channel) do hwi_tup
         local hwi, hwi_dc, nelboi_vv, θsP_ϕm_ϕqI_vv, grad_θsP, grad_ϕm, grad_ϕqI
         hwi, hwi_dc = hwi_tup
         #grad_conf = hwi.grad_conf
         nelboi_vv = make_nelboiz_lazy_cls_vv(hi, cl.approx, rnormM, nljoint_args_indi, 
             cl.cor_endsM, cl.transM, cl.nljoint_args_fix, cl.n_indiv_train, n_indiv, cl.loss_mode, ax_ϕqI)
-        # grads are vector-shaped, but copyto! dϕmvecs and SAVector use those anyhow           
+        # grads are vector-shaped, but copyto! dϕm_shared and SAVector use those anyhow           
         grad_θsP, grad_ϕm, grad_ϕqI = if isnothing(omit_gradient)
             # θsP_ϕm_ϕqI is preallocated per worker (hwi.θsP_ϕm_ϕqI).
             # Only ϕm (arg[2]) varies per site; θsP (arg[1]) and ϕqIc (arg[3])
@@ -318,8 +321,8 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
             ϕqI = subarray(hwi.θsP_ϕm_ϕqI_vv, Val(3))
             θsP, ϕm, ϕqI
         end
-        # need dϕmvecs and drPvecs for each MC, cannot reduce during return -> SArray
-        copyto!(view(cl.dϕmvecs, :, i), grad_ϕm) 
+        # need dϕm_shared and drPvecs for each MC, cannot reduce during return -> SArray
+        copyto!(view(cl.dϕm_shared, :, i), grad_ϕm) 
         if isnothing(omit_gradient) 
             copyto_drP!(cl.drPvecs, hwi.grad_θsP_ϕm_ϕqI_vv, i)
         end
@@ -424,15 +427,21 @@ computes the cotangent of the ML-model parameters, `dϕg`, given the cotangent
 of its outputs, `dϕms` (n_M x n_indiv), by Enzyme.
 """
 function get_pullback_g_apply(::AbstractArray{TG}, ::AbstractArray{TF}; 
-    n_M, n_indiv,
+    n_M, n_indiv_max,
     ) where {TG, TF}
-    ϕms_ = Matrix{TF}(undef, n_M, n_indiv)
-    dϕms_ = similar(ϕms_)
+    ϕms_m = Matrix{TF}(undef, n_M, n_indiv_max)
+    dϕms_m = similar(ϕms_m)
     #
     function pullback_g_apply!(dϕg, ϕms, dϕms, ϕg, xM, g, is_testmode)
         # assert that buffers were constructed with correct sizes
+        local ϕms_, dϕms_
+        n_indiv_batch = size(ϕms,2)
+        #ϕms_, dϕms_ = ϕms_m, dϕms_m
+        #ϕms_, dϕms_ = view(ϕms_m, :, 1:n_indiv_batch), view(dϕms_m, :, 1:n_indiv_batch)
+        (ϕms_, dϕms_) = (n_indiv_batch == n_indiv_max) ? (ϕms_m, dϕms_m) : (view(ϕms_m, :, 1:n_indiv_batch), view(dϕms_m, :, 1:n_indiv_batch))
+        #size(dϕms_) == size(dϕms) == size(ϕms) || Main.@infiltrate_main
         @assert size(dϕms_) == size(dϕms) == size(ϕms)
-        @assert size(xM, 2) == n_indiv
+        @assert size(xM, 2) == n_indiv_batch
         fill!(dϕg,  zero(eltype(dϕg)))
         # primal will be updated as in the forward, but shadow needs to be preserved
         copyto!(ϕms_, ϕms) # copy to avoid modifying ϕm (although should be the same)
@@ -485,7 +494,7 @@ function prepare_gradelbo_helpers(
     n_workers,
     ζsP_resid_cov = nothing, # template of residuals of population covariates for LinearPopCovarApplicator
     h, rnormMi, nljoint_args_indi,
-    n_indiv_train, n_indiv_batch, cor_ends,
+    n_indiv_train, n_batchmax, cor_ends,
     transP::Stacked, transM::Stacked,
     nljoint_args_fix,
     loss_mode::AbstractElboLossMode,
@@ -524,7 +533,7 @@ function prepare_gradelbo_helpers(
     #
     local nelboiz_vv, θsP_ϕm_ϕqI_vv1, diffchunks_elbo_vv
     nelboiz_vv = make_nelboiz_lazy_cls_vv(hi1, approx, rnormMi, nljoint_args_indi, 
-        cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, loss_mode, CA.getaxes(ϕqIc)[1], )
+        cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_batchmax, loss_mode, CA.getaxes(ϕqIc)[1], )
     θsP_ϕm_ϕqI_vv1 = θsP_ϕm_ϕqI_vv(θsP,ϕm,ϕqIc,ζsP_resid_cov)
     n_rP = isnothing(ζsP_resid_cov) ? 0 : length(ζsP_resid_cov)
     # chunk size from compile-time lengths for type inference: a lower bound of the 
@@ -565,7 +574,7 @@ function prepare_gradelbo_helpers(
         ∂elbo_∂ϕm_∂ζPresid = similar(θsP),
         ∂elbo_∂logσ_ζP = Vector{TF}(undef, size(θsP,1)),
         ∂elbo_∂θP_∂ζP = Matrix{TF}(undef, size(θsP)),
-        ∂elbo_∂ϕqm = Matrix{TF}(undef, n_M, n_indiv_batch),
+        ∂elbo_∂ϕqm = Matrix{TF}(undef, n_M, n_batchmax),
         ∂ζP = similar(θsP),
         dμζP = Vector{TF}(undef, n_θP),
         dζsP_resid = similar(θsP), 
@@ -573,10 +582,10 @@ function prepare_gradelbo_helpers(
         pullback_cl_sample_ζsP! = get_pullback_cl_sample_ζsP(CA.getdata(ϕqPc); 
             n_θP, n_MC, sample_buffers = h.sample_buffers),
         pullback_cl_transformζsP! = get_pullback_cl_transformζ!(CA.getdata(ϕqPc); n_θ = n_θP, n_MC),
-        pullback_g_apply! = get_pullback_g_apply(ϕg, ϕqPc; n_M, n_indiv = n_indiv_batch),
+        pullback_g_apply! = get_pullback_g_apply(ϕg, ϕqPc; n_M, n_indiv_max = n_batchmax),
         # SharedArrays last because of problems with ReferenceRevision
-        dϕmvecs = SharedArrays.SharedArray{TF}(n_M, n_indiv_batch), 
-        drPvecs = isnothing(ζsP_resid_cov) ? nothing : SharedArrays.SharedArray{TF}(n_rP, n_indiv_batch), 
+        dϕm_shared = SharedArrays.SharedArray{TF}(n_M, n_batchmax), 
+        drPvecs = isnothing(ζsP_resid_cov) ? nothing : SharedArrays.SharedArray{TF}(n_rP, n_batchmax), 
         #dθsP = SharedArrays.SharedArray{TF}(n_θP, n_MC), 
     )
 end

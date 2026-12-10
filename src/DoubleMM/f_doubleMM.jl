@@ -234,7 +234,7 @@ end
 HVI.get_hybridproblem_n_covar(prob::DoubleMMCase; scenario::Val) = 5
 function HVI.get_hybridproblem_n_indiv_train(prob::DoubleMMCase;
         scenario::Val{scen}) where {scen}
-    n_indiv = 800
+    n_indiv = 720 # + 10% test indivs
     if (:few_sites ∈ scen)
         n_indiv = 100
     elseif (:sites20 ∈ scen)
@@ -248,7 +248,11 @@ function HVI.get_hybridproblem_train_dataloader(prob::DoubleMMCase; scenario::Va
 ) where {scen}
     # In order to avoid circular dependencies, need to implement specific version of
     #    HVI.get_hybridproblem_n_covar, which be default relies on the train_dataloader
-    dl = construct_dataloader_from_synthetic(rng, prob; scenario, n_batch, kwargs...) 
+    if (:partialbatch ∈ scen)
+        n_batch = 17
+    end
+    shuffle = (:suffletraindata ∈ scen)
+    dl = construct_dataloader_from_synthetic(rng, prob; scenario, n_batch, shuffle, kwargs...) 
     if (:driverNAN ∈ scen)
         (xM, xP, y_o, y_unc, datarow_valid, i_indiv_train) = dl.data
         # set the last two entries of the S1 drivers and observations of the second site NaN
@@ -260,7 +264,7 @@ function HVI.get_hybridproblem_train_dataloader(prob::DoubleMMCase; scenario::Va
         datarow_valid[is_obs,i_site] .= false
         train_loader = MLUtils.DataLoader((CA.getdata(xM), CA.getdata(xP), y_o, y_unc, 
             datarow_valid, i_indiv_train);
-            batchsize = n_batch, partial = false)
+            dl.batchsize, dl.partial, dl.shuffle)
     else
         dl
     end
@@ -287,7 +291,8 @@ end
 function HVI.gen_hybridproblem_synthetic(rng::AbstractRNG, prob::DoubleMMCase;
         scenario::Val{scen}) where {scen}
     n_covar_pc = 2
-    n_indiv = get_hybridproblem_n_indiv_train(prob; scenario)
+    n_indiv_test = length(HVI.get_i_sites_test(prob; scenario))
+    n_indiv = get_hybridproblem_n_indiv_train(prob; scenario) + n_indiv_test
     pt = get_hybridproblem_par_templates(prob; scenario)
     n_covar = get_hybridproblem_n_covar(prob; scenario)
     (; transP, transM) = get_hybridproblem_transforms(prob; scenario)

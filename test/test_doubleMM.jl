@@ -138,8 +138,10 @@ end
         vec(mean(CA.getdata(θMs_true); dims = 2)), CA.getdata(par_templates.θM), rtol = 0.02)
     @test isapprox(vec(std(CA.getdata(θMs_true); dims = 2)),
         CA.getdata(par_templates.θM) .* 0.1, rtol = 0.1)
-    @test size(xP) == (16, n_indiv_train)
-    @test size(y_o) == (8, n_indiv_train)
+    test_data = get_hybridproblem_test_data(prob; scenario)
+    n_indiv_test = size(test_data.xP,2)
+    @test size(xP) == (16, n_indiv_train + n_indiv_test)
+    @test size(y_o) == (8, n_indiv_train + n_indiv_test)
 
     # test same results for same rng
     rng2 = StableRNG(111)

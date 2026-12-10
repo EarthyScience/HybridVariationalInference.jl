@@ -52,7 +52,7 @@ function test_scen(scenario, call_only = true)
     #    to avoid overfitting, keep fixed parameters some epoch before best (ϕc_old)
     ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
     @view(ζms_fix[(n_θM + 1):end,:]) .= eltype(ζms_fix)(NaN)
-    n_batch = size(first(get_hybridproblem_train_dataloader(prob))[1],2)
+    n_batch = get_hybridproblem_n_batchmax(prob; scenario)
     res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
         ϕ0c = res_point.ϕc_old, 
         epochs = call_only ? 1 : 1_000, 
@@ -73,11 +73,24 @@ function test_scen(scenario, call_only = true)
     ζms_elbo = HVI.predict_point_ML(prob, res_elbo.ϕc; scenario)
     #scatterplot(ζms_elbo[1,:], ζms_elbo[end,:])
     @test all(map(x -> all(isfinite, x), res_elbo.ϕc))
+    #
+    pred_point_pop, pred_point_ind = HVI.predict_point(prob, res_elbo.ϕc)
+    @test size(pred_point_ind[1],2) == get_hybridproblem_n_indiv_train(prob; scenario)
+    #
+    # predicting y fails in the presence of NaN
+    pred_pop, pred_ind = HVI.predict_stat(rng, prob, res_elbo.ϕc; keys_predict_indiv = (:ζsM,))
+    @test size(pred_ind[1],3) == get_hybridproblem_n_indiv_train(prob; scenario) 
 end
 
 @testset "HybridPointSolver base" begin
     scenario = scenario_base
     test_scen(scenario)
+end
+
+@testset "HybridPointSolver partialbatch" begin
+    # using a batchsize of 17 to force a smaller batch in the end
+    scenario = Val((HVI._val_value(scenario_base)..., :partialbatch,))
+    #test_scen(scenario) # TOOD uncomment when working
 end
 
 @testset "HybridPointSolver useSitePBM" begin

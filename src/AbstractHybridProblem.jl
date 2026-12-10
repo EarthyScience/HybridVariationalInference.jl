@@ -262,7 +262,7 @@ function get_i_sites_test end # to support construct_dataloader_from_synthetic
 Construct a dataloader based on `gen_hybridproblem_synthetic`. 
 """
 function construct_dataloader_from_synthetic(rng::AbstractRNG, prob::AbstractHybridProblem;
-        scenario = (), n_batch,
+        scenario = (), n_batch, kwargs...,
         #gdev = :use_gpu ∈ scenario ? gpu_device() : identity,
         )
     (; xM, xP, y_o, y_unc) = gen_hybridproblem_synthetic(rng, prob; scenario)
@@ -277,7 +277,8 @@ function construct_dataloader_from_synthetic(rng::AbstractRNG, prob::AbstractHyb
     train_loader = MLUtils.DataLoader((
         CA.getdata(xM)[:,i_indiv], CA.getdata(xP)[:,i_indiv], 
         y_o[:,i_indiv], y_unc[:,i_indiv], datarow_valid[:,i_indiv], i_indiv_train);
-        batchsize = n_batch, partial = false)
+        batchsize = n_batch, kwargs...) # omitted partial=false
+        # do not dadd shuffle=true by default to not break tests
     return (train_loader)
 end
 

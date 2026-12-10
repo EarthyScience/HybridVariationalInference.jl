@@ -237,6 +237,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc; scenario=Val(()), kwarg
 end
 function unshuffle_dataloader(dataloader_s::MLUtils.DataLoader)
     dataloader = if dataloader_s.shuffle
+        @warn "provided a shuffled dataloader, creating an unshuffled version"
         # in order to compare predictions, remove shuffle
         MLUtils.DataLoader(dataloader_s.data; shuffle=false, dataloader_s.batchsize, dataloader_s.partial)        
     else
@@ -310,27 +311,32 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     else
         h0
     end
-    n_batch = size(indiv_args1.xM,2)
+    n_batchmax = size(indiv_args1.xM,2)
     #
     ϕ = map(CA.getdata, ϕc)
     h1 = h0p.helpers_indiv[1]
     # do not know the number of training sites sum of sites in batch, need to
     #   reduce by vcat
     hi_agg_batch = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
-        repeat(h1[key][:,1], 1, n_batch)  # extend columns to n_site_train
+        repeat(h1[key][:,1], 1, n_batchmax)  # extend columns to n_site_train
     end)
     red = make_tuple_reducer(hcat)
     #(i_batch, data_batch) = first(enumerate(dataloader))
     init = map(x -> x[:,1:0],hi_agg_batch)
+    # maybe rather than reducing, write into preallocated array
     hi_agg = mapfoldl(red, enumerate(dataloader); init) do (i_batch, data_batch)
         indiv_args = NamedTuple{keys_indiv}(data_batch)
+        local n_indiv_batch
+        n_indiv_batch = size(indiv_args.xM,2)
         neg_elbo_sites!(h0p, NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
+        #n_indiv_batch == 6 && Main.@infiltrate_main
         for key in keys_predict_indiv
-            for ii in 1:n_batch
+            for ii in 1:n_indiv_batch
                 hi_agg_batch[key][:,ii] .= h0p.helpers_indiv[ii][key]
             end
         end
-        hi_agg_batch
+        # n_indiv_batch of last batch may be smaller than hi_agg_batch buffer -> return view
+        map(x -> view(x, :, 1:n_indiv_batch), hi_agg_batch)
     end
     h0p[keys_predict_pop], hi_agg
 end
@@ -355,8 +361,8 @@ function predict_point_ML(prob::AbstractHybridProblem, ϕc; scenario=Val(()), kw
     # all training sites, rather than full batches that may omit a partial batch
     data_s = get_hybridproblem_train_dataloader(prob; scenario).data
     data = data_s isa WeightedObsView ? data_s.data : data_s
-    ϕms = predict_point_ML(prob, ϕc, data; scenario, kwargs...)
     i_indiv_train = data[end]
+    ϕms = predict_point_ML(prob, ϕc, data; scenario, kwargs...)
     @assert i_indiv_train == axes(ϕms, 2) "expected training data ordered by i_indiv_train"
     ϕms
 end
@@ -394,7 +400,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     keys_predict_indiv = (:ζsM, :θsM, :y),
     keys_predict_pop = (:ζsP, :θsP),
     keys_stat::Tuple{Vararg{Symbol}} = (:mean, :std, :q025, :q975, :mode, :median),
-    n_sample_pred = size(elbo_helpers.θsP,2),
+    n_sample_pred = 400,
     elbo_helpers = prepare_elbo_helpers(prob; scenario, ϕc, 
         y_o = first(dataloader)[3], 
         n_MC = n_sample_pred,
@@ -405,9 +411,8 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     #dataloader = get_hybridproblem_train_dataloader(prob; scenario)
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
-    n_obs, n_indiv = size(indiv_args1.y_o)
-    # for sampling do not care about scaling the elbo by n_indiv_train/n_batch
-    n_indiv_train = n_indiv_batch = size(indiv_args1.xM,2)
+    n_obs = size(indiv_args1.y_o, 1)
+    n_batchmax = get_hybridproblem_n_batchmax(prob; scenario)
     #
     par_templates = get_hybridproblem_par_templates(prob; scenario)
     n_θP = length(par_templates.θP)
@@ -438,16 +443,17 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     n_cov = get_hybridproblem_n_covar(prob; scenario)
     pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
     n_covP = length(pbm_covars)
-    rnormPM = prepare_rnorm(ϕqPc; n_θP, n_θM, n_MC=n_sample_pred, n_indiv=n_indiv)
+    rnormPM = prepare_rnorm(ϕqPc; n_θP, n_θM, n_MC=n_sample_pred, n_indiv=n_batchmax)
     #
     py = get_hybridproblem_neg_logden_obs(prob; scenario)
     # priors = get_hybridproblem_priors(prob; scenario)
     # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
     # priorsM = Tuple(priors[k] for k in keys(par_templates.θM))
     pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
+    # for sampling do not care about scaling the elbo by n_indiv_train/n_batch
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM, n_indiv_train)
+        transP, transM, n_indiv_train=n_batchmax)
     sample_args_test = (;sample_args..., is_testmode = true)
     # convert from DiffCache to normal vector
     h0p = if h0.helpers_indiv[1][1] isa PAT.DiffCache 
@@ -464,12 +470,14 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     local n_col_agg, hi_agg_batch, red, hi_agg, hp_agg
     n_col_agg = is_ret_sample ? n_sample_pred : length(keys_stat)
     hi_agg_batch = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
-        Array{eltype(h1[key]),3}(undef, size(h1[key],1), n_col_agg, n_indiv_batch) 
+        Array{eltype(h1[key]),3}(undef, size(h1[key],1), n_col_agg, n_batchmax) 
     end)
     red = make_tuple_reducer((x,y) -> cat(x,y, dims=3))
     hi_agg = mapfoldl(red, enumerate(dataloader), init=map(x -> x[:,:,1:0], hi_agg_batch)
             ) do (i_batch, data_batch)
+        local indiv_args, n_indiv_batch
         indiv_args = NamedTuple{keys_indiv}(data_batch)
+        n_indiv_batch = size(indiv_args.xP,2)
         randnPM!(rng, rnormPM) 
         neg_elbo_sites!(h0p, NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
         if is_ret_sample
@@ -486,11 +494,15 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
                 end
             end
         end
-        hi_agg_batch
+        map(x -> x[:,:,1:n_indiv_batch], hi_agg_batch)
     end
     hp_agg = is_ret_sample ? h0p[keys_predict_pop] : map(h0p[keys_predict_pop]) do hp_el
-        a = Matrix{eltype(hp_el)}(undef, size(hp_el,1), n_col_agg)
-        compute_stat!(a, hp_el; keys_stat)
+        n_par = size(hp_el,1)
+        a = Matrix{eltype(hp_el)}(undef, n_par, n_col_agg)
+        if n_par != 0 
+            compute_stat!(a, hp_el; keys_stat)
+        end
+        a
     end
     local hi_agg_cv, hp_agg_cv
     ax_stat = is_ret_sample ? CA.FlatAxis() : CA.Axis(keys_stat)
