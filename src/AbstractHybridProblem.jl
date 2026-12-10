@@ -11,8 +11,9 @@ For a specific prob, provide functions that specify details
 - `get_hybridproblem_train_dataloader` (may use `construct_dataloader_from_synthetic`)
 - `get_hybridproblem_test_data`
 - `get_hybridproblem_priors` 
-- `get_hybridproblem_n_indiv_train_and_batch` 
+- `get_hybridproblem_n_indiv_train` 
 optionally
+- `get_hybridproblem_n_batchmax`, defaults to individuals in first batch of train_dataloader
 - `gen_hybridproblem_synthetic`
 - `get_hybridproblem_float_type` (defaults to `eltype(θM)`)
 - `get_hybridproblem_cor_ends` (defaults to include all correlations: 
@@ -198,15 +199,27 @@ function get_hybridproblem_pbmpar_covars(::AbstractHybridProblem; scenario)
 end
 
 """
-    get_hybridproblem_n_indiv_train_and_batch(::AbstractHybridProblem; scenario)
+    get_hybridproblem_n_indiv_train(::AbstractHybridProblem; scenario)
 
-Provide the number of sites. 
+Provide the number of individuals to train on. 
+This is important to scale the elbo of a batch of individuals.
 """
-function get_hybridproblem_n_indiv_train_and_batch end
+function get_hybridproblem_n_indiv_train end
 
 
 """
-    gen_hybridproblem_synthetic([rng,] ::AbstractHybridProblem; n_site_test = 0, scenario)
+    get_hybridproblem_n_batchmax(::AbstractHybridProblem; scenario)
+
+Provide the maxium number of individuals within one batch. 
+Defaults to the number of individuals in the first batch of the problem's dataloader.
+"""
+function get_hybridproblem_n_batchmax(prob::AbstractHybridProblem; scenario=())
+    # number of individuals in the first batch: number of columns in first entry, xM
+    size(first(get_hybridproblem_train_dataloader(prob; scenario))[1],2)
+end
+
+"""
+    gen_hybridproblem_synthetic([rng,] ::AbstractHybridProblem; scenario)
 
 Setup synthetic data, a NamedTuple of
 - xM: matrix of covariates, with one column per site

@@ -49,7 +49,7 @@ function create_problem(; scenario)
     n_site_test = n_indiv ÷ 10    
     iall_indiv_test = sample(rng, 1:n_indiv, n_site_test, replace=false)
     iall_indiv_train = setdiff(1:n_indiv, iall_indiv_test)
-    _, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob0_; scenario)
+    n_batch = get_hybridproblem_n_batchmax(prob0_; scenario)
     n_indiv_train = length(iall_indiv_train)
     if :fewsites ∈ HVI._val_value(scenario) 
         n_indiv_train = 80
@@ -78,7 +78,7 @@ function create_problem(; scenario)
         batchsize = n_batch, partial = false, shuffle=true)
     σ_o = exp.(y_unc[:, 1] / 2)
     # assign the train_loader, otherwise it each time creates another version of synthetic data
-    prob0 = HybridProblem(prob0_; train_dataloader, test_data, n_indiv_train = n_indiv_train, n_indiv_batch = n_batch)
+    prob0 = HybridProblem(prob0_; train_dataloader, test_data, n_indiv_train = n_indiv_train)
     @assert get_hybridproblem_test_data(prob0) == test_data
     # alldata and all_θMs_true may encompass more than iall_indiv_train, iall_indiv_test with fewsites
     θMs_true_orig = copy(θMs_true)  # original order
@@ -109,8 +109,7 @@ function fit_pointwise(rng::AbstractRNG, prob::AbstractHybridProblem;
     #solver_point = HybridPointSolver(; alg = Adam(0.01), n_batch = 30)
     #solver_point = HybridPointSolver(; alg = Adam(0.01), n_batch = 10)
     #solver_point = HybridPointSolver(; alg = Adam(), n_batch = 200)
-    n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob)    
-    n_batches_in_epoch = n_site ÷ n_batch
+    n_indiv_train = get_hybridproblem_n_indiv_train(prob)    
     # n_epoch = 120
     # n_epoch = 600
     res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, epochs = n_epoch, patience, p_old);

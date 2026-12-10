@@ -6,8 +6,7 @@ using StatsFuns
 using Bijectors
 
 using MLDataDevices
-#import CUDA, cuDNN
-using Zygote
+import Zygote
 
 gdev = gpu_device()
 cdev = cpu_device()

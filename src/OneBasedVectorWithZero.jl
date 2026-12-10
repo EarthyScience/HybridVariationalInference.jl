@@ -104,14 +104,19 @@ function ChainRulesCore.rrule(::typeof(getindex), v::OneBasedVectorWithZero, ind
     return y, pullback
 end
 
-if isdefined(Main, :Zygote) || isdefined(HybridVariationalInference, :Zygote)
-    Zygote.@adjoint function OneBasedVectorWithZero(v::AbstractVector; val_at_zero=zero(eltype(v)))
-        h = OneBasedVectorWithZero(v, val_at_zero)
-        return h, Δ -> (
-            Δ isa OneBasedVectorWithZero ? Δ.data : Δ,
-            NoTangent()
-        )
+
+# see HybridVariationalInferenceZygoteExt for @adjoint 
+
+function ChainRulesCore.rrule(::Type{OneBasedVectorWithZero}, v::AbstractVector; val_at_zero=zero(eltype(v)))
+    h = OneBasedVectorWithZero(v, val_at_zero)
+    
+    function OneBasedVectorWithZero_pullback(Δ)
+        # Unpack the tangent if it's the same custom type
+        v_tangent = Δ isa OneBasedVectorWithZero ? Δ.data : Δ
+        return NoTangent(), v_tangent  # (rule for function itself, rule for v)
     end
+    
+    return h, OneBasedVectorWithZero_pullback
 end
 
 """
@@ -143,5 +148,7 @@ function Base.setindex!(vw::OneBasedVectorWithZeroView, x, j::Integer)
     vw.parent[first(vw.r) + (j - 1)] = x
     return vw
 end
+
+function test_extload end # extended in Extension to check if loaded
 
 

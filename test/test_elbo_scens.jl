@@ -75,6 +75,11 @@ function test_scen(scenario, call_only = true)
     @test all(map(x -> all(isfinite, x), res_elbo.ϕc))
 end
 
+@testset "HybridPointSolver base" begin
+    scenario = scenario_base
+    test_scen(scenario)
+end
+
 @testset "HybridPointSolver useSitePBM" begin
     scenario = Val((setdiff(HVI._val_value(scenario_base), (:usePopPBM,))..., :useSitePBM))
     test_scen(scenario)

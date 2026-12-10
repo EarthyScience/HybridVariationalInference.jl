@@ -51,7 +51,9 @@ function ChainRulesCore.rrule(::typeof(apply_RRuleMonitor), m::RRuleMonitor, arg
             function ftmp(args_...) 
                 m.f(args_...; kwargs...)
             end
-            jacs = Zygote.jacobian(ftmp, args...)
+            error("fix AutoZygote branch")
+            #jacs = Zygote.jacobian(ftmp, args...)
+            #jacs = DI.jacobian(ftmp, m.ad_backend, args...)
         else
             Tuple(begin
                 fxi = (x) -> m.f(args[1:(i-1)]..., x, args[i+1:end]...; kwargs...)

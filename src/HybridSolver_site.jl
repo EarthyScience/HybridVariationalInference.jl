@@ -48,8 +48,9 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(train_loader))
     n_indiv_test = size(indiv_args_test.y_o,2)
-    n_indiv_train, n_indiv_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
-    @assert n_indiv_batch == size(indiv_args1.y_o,2)
+    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
+    n_indiv_batch_max = get_hybridproblem_n_batchmax(prob; scenario)
+    @assert n_indiv_batch_max >= size(indiv_args1.y_o,2) 
     #
     # TODO: separate parameters from problem description - right now optimized
      g, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
@@ -87,7 +88,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
         h0_train = prepare_elbo_helpers(prob; scenario, ϕc, y_o = indiv_args_train.y_o, n_MC=NMC);
         rnormPM_train = prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=NMC, n_indiv=n_indiv_train)
     end
-    rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=NMC, n_indiv=n_indiv_batch)
+    rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=NMC, n_indiv=n_indiv_batch_max)
     rnormPM_test = prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=NMCT, n_indiv=n_indiv_test)
     #
     # priors = get_hybridproblem_priors(prob; scenario)
@@ -260,7 +261,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     h0 = elbo_helpers
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
-    n_indiv_train, n_indiv_batch_  = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
     n_obs, n_indiv_batch = size(indiv_args1.y_o)
     #
     par_templates = get_hybridproblem_par_templates(prob; scenario)
@@ -406,7 +407,6 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
     n_obs, n_indiv = size(indiv_args1.y_o)
     # for sampling do not care about scaling the elbo by n_indiv_train/n_batch
-    # n_indiv_train, n_indiv_batch  = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     n_indiv_train = n_indiv_batch = size(indiv_args1.xM,2)
     #
     par_templates = get_hybridproblem_par_templates(prob; scenario)

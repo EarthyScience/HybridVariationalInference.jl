@@ -147,7 +147,6 @@ end
 
 #----------- Hybrid Variational inference: HVI
 using MLUtils
-import Zygote
 using Bijectors
 
 solver_post = HybridPosteriorSolver(; alg = OptimizationOptimisers.Adam(0.01), n_MC = 3)

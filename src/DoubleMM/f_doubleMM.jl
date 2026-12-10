@@ -135,7 +135,6 @@ function HVI.get_hybridproblem_MLapplicator(
     priors = Tuple(priors_dict[k] for k in keys(θM))
     (; transM) = get_hybridproblem_transforms(prob; scenario)
     lowers, uppers = HVI.get_quantile_transformed(priors, transM)
-    #n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
     n_covP = length(get_hybridproblem_pbmpar_covars(prob; scenario))
     is_linear = (n_covP > 0)
@@ -233,22 +232,20 @@ end
 # const xP_S2 = Float32[1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0]
 
 HVI.get_hybridproblem_n_covar(prob::DoubleMMCase; scenario::Val) = 5
-function HVI.get_hybridproblem_n_indiv_train_and_batch(prob::DoubleMMCase;
+function HVI.get_hybridproblem_n_indiv_train(prob::DoubleMMCase;
         scenario::Val{scen}) where {scen}
-    n_batch = 20
     n_indiv = 800
     if (:few_sites ∈ scen)
         n_indiv = 100
     elseif (:sites20 ∈ scen)
         n_indiv = 20
     end
-    (n_indiv, n_batch)
+    n_indiv
 end
 
 function HVI.get_hybridproblem_train_dataloader(prob::DoubleMMCase; scenario::Val{scen},
-        rng::AbstractRNG = StableRNG(111), kwargs...
+        rng::AbstractRNG = StableRNG(111), n_batch = 20, kwargs...
 ) where {scen}
-    n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
     # In order to avoid circular dependencies, need to implement specific version of
     #    HVI.get_hybridproblem_n_covar, which be default relies on the train_dataloader
     dl = construct_dataloader_from_synthetic(rng, prob; scenario, n_batch, kwargs...) 
@@ -272,7 +269,7 @@ end
 function HVI.get_hybridproblem_test_data(prob::DoubleMMCase; scenario::Val{scen},
         rng::AbstractRNG = StableRNG(111), kwargs...
 ) where {scen}
-    (; xM, xP, y_o, y_unc) = gen_hybridproblem_synthetic(rng, prob; scenario)
+    (; xM, xP, y_o, y_unc) = gen_hybridproblem_synthetic(rng, prob; scenario, kwargs...)
     i_inidv_test = HVI.get_i_sites_test(prob; scenario) 
     i_indiv_train = zeros(length(i_inidv_test)) # index into training data
     (; xM = xM[:, i_inidv_test], xP = xP[:, i_inidv_test], y_o = y_o[:, i_inidv_test],
@@ -282,7 +279,7 @@ end
 
 function HVI.get_i_sites_test(prob::DoubleMMCase; scenario::Val{scen}) where {scen}
     rng = StableRNG(222)
-    n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+    n_indiv = get_hybridproblem_n_indiv_train(prob; scenario)
     n_site_test = n_indiv ÷ 10
     i_indiv_test = sample(rng, 1:n_indiv, n_site_test, replace=false)
 end
@@ -290,7 +287,7 @@ end
 function HVI.gen_hybridproblem_synthetic(rng::AbstractRNG, prob::DoubleMMCase;
         scenario::Val{scen}) where {scen}
     n_covar_pc = 2
-    n_indiv, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+    n_indiv = get_hybridproblem_n_indiv_train(prob; scenario)
     pt = get_hybridproblem_par_templates(prob; scenario)
     n_covar = get_hybridproblem_n_covar(prob; scenario)
     (; transP, transM) = get_hybridproblem_transforms(prob; scenario)

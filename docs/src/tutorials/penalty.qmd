@@ -98,7 +98,6 @@ penalty_computer = CustomPenaltyComputer(compute_penalty_r1)
 prob_pen = HybridProblem(prob; penalty_computer)
 
 using OptimizationOptimisers
-import Zygote
 # silence warning of no GPU backend found (because we did not import CUDA here)
 ENV["MLDATADEVICES_SILENCE_WARN_NO_GPU"] = 1
 

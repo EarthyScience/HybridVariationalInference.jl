@@ -42,7 +42,7 @@ scenario = Val((:default,:usePopPBM,:useLux))
 #scenario = Val((:use_Flux,))
 #scenario = Val((:use_Flux,:f_on_gpu))
 
-n_indiv_train, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)
+n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
 par_templates = get_hybridproblem_par_templates(prob; scenario)
 
 @testset "get_hybridproblem_priors" begin
@@ -125,6 +125,12 @@ rng = StableRNG(111) # make sure to be the same as when constructing train_datal
 ) = gen_hybridproblem_synthetic(rng, prob; scenario);
 i_sites = 1:n_indiv_train
 fneglogden = get_hybridproblem_neg_logden_obs(prob; scenario)
+
+@testset "get_hybridproblem_n_batchmax" begin
+    dl = get_hybridproblem_train_dataloader(prob; scenario)
+    n_batch = get_hybridproblem_n_batchmax(prob; scenario)
+    @test n_batch == size(first(dl)[1],2)
+end
 
 @testset "gen_hybridproblem_synthetic" begin
     @test eltype(xM) == eltype(θP_true) == eltype(θMs_true) == Float32

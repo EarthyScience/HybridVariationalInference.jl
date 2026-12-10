@@ -44,9 +44,10 @@ scen = CP._val_value(scenario)
     diffchunk = ForwardDiff.Chunk(8)
     n_MC = 3; n_MC_val = Val(3)
     rng = StableRNG(1234)
-    n_indiv_train, n_indiv_batch  = get_hybridproblem_n_indiv_train_and_batch(prob0; scenario)
+    n_indiv_train  = get_hybridproblem_n_indiv_train(prob0; scenario)
     (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,) = gen_hybridproblem_synthetic(rng, prob0; scenario);
-    i_indiv_batch = 10 .+ (1:n_indiv_batch)
+    n_batchmax = get_hybridproblem_n_batchmax(prob0; scenario)
+    i_indiv_batch = 10 .+ (1:n_batchmax)
 
     (;ϕqP, ϕqI) = CP.get_hybridproblem_initial_ϕc(prob0; scenario)
     g, ϕg = get_hybridproblem_MLapplicator(prob0; scenario)
@@ -76,11 +77,11 @@ scen = CP._val_value(scenario)
     randn!(h0.θsP) # for testing should initialized to finite values
     randn!(h0_point.θsP) # for testing should initialized to finite values
     par_templates = get_hybridproblem_par_templates(prob0; scenario)
-    @assert n_indiv_batch == length(i_indiv_batch)
+    @assert n_batchmax >= length(i_indiv_batch)
     n_θP = length(par_templates.θP)
     n_θM = length(par_templates.θM)
-    rnormPM = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC, n_indiv = n_indiv_batch)
-    rnormPM_point = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=1, n_indiv = n_indiv_batch)
+    rnormPM = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC, n_indiv = n_batchmax)
+    rnormPM_point = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=1, n_indiv = n_batchmax)
 
     local  rng1, ϕ, sample_args, primal
     ϕ = map(CA.getdata, ϕc)

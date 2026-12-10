@@ -3,13 +3,11 @@ using HybridVariationalInference: vectuptotupvec_allowmissing, vectuptotupvec, i
 using HybridVariationalInference: replace_columns_matrix, @row_valviews
 using HybridVariationalInference: HybridVariationalInference as HVI
 import ComponentArrays as CA
-using Zygote
+import Zygote
 using Distributions
 using LinearAlgebra
 using LazyArrays
 import Folds
-
-
 
 @testset "concat_ntuples" begin
     tmp = (;a=1, b=2)
@@ -378,6 +376,7 @@ end
     @test axes(v0) == (Base.OneTo(3),)
 
     # gradient pass through values works
+    # TODO move Zygote support to extension
     g = Zygote.gradient(x -> sum(HVI.OneBasedVectorWithZero(x)), [1.0, 2.0, 3.0])
     @test g == ([1.0,1.0,1.0],)
 

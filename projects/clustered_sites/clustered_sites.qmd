@@ -129,7 +129,6 @@ cluster_rep = size(train_data.xP,2) ÷ n_cluster_initial
 
 ```{julia}
 using OptimizationOptimisers
-import Zygote
 ENV["MLDATADEVICES_SILENCE_WARN_NO_GPU"] = 1
 if load_inversion_results
     probo_point = load("intermediate/probo_point.jld2", "probo");
@@ -433,7 +432,6 @@ end
 Note the `clusters` argument to `solve`.
 ```{julia}
 using OptimizationOptimisers
-import Zygote
 ENV["MLDATADEVICES_SILENCE_WARN_NO_GPU"] = 1
 
 solver = HybridPosteriorSolver(; alg=Adam(0.002), n_MC=3)

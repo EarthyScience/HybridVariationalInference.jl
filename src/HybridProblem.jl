@@ -41,7 +41,6 @@ struct HybridProblem{ET} <: AbstractHybridProblem
     train_dataloader::Any   # MLUtils.DataLoader, but may be different such as WeightedDataLoader
     test_data::NamedTuple
     n_indiv::Int
-    n_batch::Int
     pbm_covars::NTuple{_N, Symbol} where _N
     approx_spec::AbstractHVIApproxSpec
     penalty_computer::PenaltyComputerOrFunction
@@ -59,8 +58,7 @@ struct HybridProblem{ET} <: AbstractHybridProblem
             trans::NamedTuple{(:transP,:transM), <: Tuple{Stacked, Stacked}},
             train_dataloader,
             test_data::NamedTuple,
-            n_indiv::Int,
-            n_batch::Int;
+            n_indiv::Int;
             cor_ends::NamedTuple = (P = [length(θP)], M = [length(θM)]),
             pbm_covars::NTuple{N,Symbol} = (),
             approx_spec::AbstractHVIApproxSpec = MeanHVIApproximationMat(),
@@ -69,7 +67,7 @@ struct HybridProblem{ET} <: AbstractHybridProblem
     ) where {N, ET}
         prob = new{ET}(
             θP, θM, pbm_spec, g, ϕg0, priors, py, trans, cor_ends, 
-            train_dataloader, test_data, n_indiv, n_batch, pbm_covars, 
+            train_dataloader, test_data, n_indiv, pbm_covars, 
             approx_spec, penalty_computer, ranef)
         check_hybridproblem_par_templates(prob)
         prob
@@ -96,27 +94,20 @@ function update_hybridProblem(prob::AbstractHybridProblem; scenario,
     trans = get_hybridproblem_transforms(prob; scenario),
     train_dataloader = get_hybridproblem_train_dataloader(prob; scenario),
     test_data = get_hybridproblem_test_data(prob; scenario),
-    n_indiv_train = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)[1],
-    n_indiv_batch = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)[2],
+    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario),
     cor_ends = get_hybridproblem_cor_ends(prob; scenario),
     pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario),
     approx_spec::Union{AbstractHVIApproximation, AbstractHVIApproxSpec} = get_hybridproblem_HVIApproxSpec(prob; scenario),
     penalty_computer::PenaltyComputerOrFunction = get_hybridproblem_penalty_computer(prob; scenario),  
     ranef = get_hybridproblem_ranef(prob; scenario),
     )
-    n_batch_before = get_hybridproblem_n_indiv_train_and_batch(prob; scenario)[2]
     if ranef != get_hybridproblem_ranef(prob; scenario)
         # when ranef has been updated, create new default parameter vector
         error("implement resetting ranef")
         #ranefc = get_ranef_computer(ranef, keys(θM), n_indiv, one(eltype(ϕq)))
     end
-    if n_indiv_batch != n_batch_before
-        # if updating n_btach, then need to adjust train_dataloader
-        train_dataloader = MLUtils.DataLoader(
-           train_dataloader.data, batchsize=n_indiv_batch)  
-    end
     HybridProblem(θP, θM, g, ϕg0, pbm_spec, priors, py, trans, train_dataloader,
-        test_data, n_indiv_train, n_indiv_batch; cor_ends, pbm_covars, 
+        test_data, n_indiv_train; cor_ends, pbm_covars, 
         approx_spec, penalty_computer, ranef)
 end
 
@@ -172,8 +163,8 @@ end
 function get_hybridproblem_pbmpar_covars(prob::HybridProblem; scenario = ()) 
     prob.pbm_covars
 end
-function get_hybridproblem_n_indiv_train_and_batch(prob::HybridProblem; scenario = ())
-    prob.n_indiv, prob.n_batch
+function get_hybridproblem_n_indiv_train(prob::HybridProblem; scenario = ())
+    prob.n_indiv
 end
 
 function get_hybridproblem_priors(prob::HybridProblem; scenario = ())
