@@ -88,7 +88,7 @@ function neg_elbo_sites!(
         h.ζsP .= h.μζP .+ h.ζsP_resid
     end
     # residuals of population covariates for linear dependence, or nothing
-    ζsP_resid_cov = view_rP_linpopcovar(h.ζsP_resid, pbm_covar_indices, g)
+    ζsP_resid_cov = view_ζsP_resid_cov(h.ζsP_resid, pbm_covar_indices, g)
     g_apply!(ϕms_buf, ϕg, xM, g, is_testmode)
     penalty_μfix = fix_ϕms_μ!(ϕms_buf, loss_mode, n_indiv_train, indiv_args.i_indiv_train)
     exp_ladJacTP = transformζ!(h.θsP, transP, h.ζsP)  # return value captures ladJacT
@@ -140,7 +140,7 @@ function neg_elbo_sites!(
 end
 
 """
-    view_rP_linpopcovar(ζsP_resid, pbm_covar_indices, g)
+    view_ζsP_resid_cov(ζsP_resid, pbm_covar_indices, g)
 
 Return the residuals of the population-parameter covariates, a view (n_covP x n_MC) 
 into `ζsP_resid`, or nothing if `pbm_covar_indices` is nothing.
@@ -149,21 +149,19 @@ Type-stable, because the types of pbm_covar_indices (Nothing or vector) and of g
 are known at compile time.
 Shared by neg_elbo_sites! and grad_neg_elbo_sites to keep them in sync.
 """
-view_rP_linpopcovar(ζsP_resid, ::Nothing, g) = nothing
-function view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, 
-    g::LinearPopCovarApplicator{A,FT,NCOVP}) where {A,FT,NCOVP}
+view_ζsP_resid_cov(ζsP_resid, ::Nothing, g) = nothing
+function view_ζsP_resid_cov(ζsP_resid, pbm_covar_indices::AbstractVector, 
+    g::LinearPopCovarApplicator) 
     isempty(pbm_covar_indices) && error(
         "Got an empty pbm_covar_indices argument. Provide either nothing or non-empty indices.")
-    length(pbm_covar_indices) == NCOVP || error(
-        "Expected $NCOVP population covariates by g, but got pbm_covar_indices = $pbm_covar_indices.")
     view(ζsP_resid, pbm_covar_indices, :)
 end
-view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, g) = error(
+view_ζsP_resid_cov(ζsP_resid, pbm_covar_indices::AbstractVector, g) = error(
     "Population-parameter covariates (pbm_covar_indices = $pbm_covar_indices) require " *
     "g to be a LinearPopCovarApplicator, but got a $(nameof(typeof(g))).")
 
 """
-    expand_ϕm_linpopcovar!(ϕm_mc, ϕm, ζsP_resid_cov, n_θM)
+    expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm, ζsP_resid_cov, n_θM)
 
 Compute the ML-model outputs of a site for each MC sample for a 
 `LineaζsP_resid_covopCovarApplicator`. `ϕm` holds the outputs, g₀ (n_M), followed by the 
@@ -173,8 +171,8 @@ Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θM] + B �
 and the other rows repeating g₀.
 If ζsP_resid_cov is nothing, i.e. without linear dependence on population covariates, return ϕm.
 """
-expand_ϕm_linpopcovar!(ϕm_mc, ϕm, ::Nothing, n_θM) = ϕm
-function expand_ϕm_linpopcovar!(ϕm_mc, ϕm::AbstractVector, ζsP_resid_cov::AbstractMatrix, n_θM)
+expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm, ::Nothing, n_θM) = ϕm
+function expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm::AbstractVector, ζsP_resid_cov::AbstractMatrix, n_θM)
     n_covP, n_MC = size(ζsP_resid_cov)
     n_M = length(ϕm) - n_θM * n_covP
     @assert n_M >= n_θM
@@ -231,7 +229,7 @@ end
 
 """
 Indices of pbm_covars within θP_keys, or nothing for no pbm_covars,
-because view_rP_linpopcovar errors on empty indices.
+because view_ζsP_resid_cov errors on empty indices.
 """
 pbm_covar_indices_from(::Tuple{}, θP_keys) = nothing
 pbm_covar_indices_from(pbm_covars::NTuple{N,Symbol}, θP_keys) where N =
@@ -278,7 +276,8 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     end
     local n_θM, ϕm_mc, n_MC
     n_θM, n_MC = size(hi.ζsM)
-    ϕm_mc = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, n_θM)
+    # ϕm_mc is either matrix or vector depeding on whether ζsP_resid_cov is nothing
+    ϕm_mc = expand_ϕm_ζsP_resid_cov(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, n_θM) 
     #ζsM, logσ_ζM, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθM::AbstractVector
     set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm_mc, cor_endsM, hi.sample_buffers)
     exp_ladJacTM = transformζ!(hi.θsM, transM, hi.ζsM)  # return value captures ladJacT
@@ -333,6 +332,7 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     nelboi_z
 end
 
+# Depending on loss_mode sample ζsM around ϕm or use given mean ϕm (either vector or matrix depending on covP)
 @inline function set_ζsM!(ζsM, logσ_ζM, ::Union{NegElbo,NegElboFixϕgμI}, approx, rnormM, ϕqIc, ϕm, cor_endsM, sample_buffers)
     sample_ζsM!(ζsM, logσ_ζM, approx, rnormM, ϕqIc, ϕm, cor_endsM, sample_buffers)
 end
@@ -341,14 +341,14 @@ end
 ) where T
     ζsM .= view(ϕm, 1:size(ζsM,1))    # recycling fills all rows
     logσ_ζM .= zero(T)
-    nothing
+    ζsM
 end
 @inline function set_ζsM!(ζsM, logσ_ζM::AbstractArray{T}, ::Union{NegLogDensity,NegLogDensityCovar}, approx, rnormM, ϕqIc, 
     ϕm::AbstractMatrix, cor_endsM, sample_buffers
 ) where T
     ζsM .= view(ϕm, 1:size(ζsM,1), :)    # μζM in first n_θM entries
     logσ_ζM .= zero(T)
-    nothing
+    ζsM
 end
 
 # get_tmp_rec_(x::PAT.DiffCache{<:AbstractArray}, template) = PAT.get_tmp(x, template)
@@ -516,7 +516,7 @@ prepare_ind_sample_buffers(approx::Union{DiagonalHVIApproxSpec}, cor_endsM, temp
 
 Apply the ML model, g, with parameters ϕg to the site covariates, xM, and store 
 its outputs into ϕms (n_M x n_indiv). Population-parameter covariates do not enter g,
-but the per-site computation, see `expand_ϕm_linpopcovar!`.
+but the per-site computation, see `expand_ϕm_ζsP_resid_cov`.
 """
 function g_apply!(ϕm::AbstractMatrix, ϕg::AbstractVector, xM::AbstractMatrix, 
     g::AbstractModelApplicator, is_testmode::Bool)

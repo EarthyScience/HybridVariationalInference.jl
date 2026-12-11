@@ -361,7 +361,7 @@ covariates:
 
 Because E[r] = 0, the mean of the locations across samples of r equals the 
 point prediction, g₀(xM), at r = 0. The location expansion across MC samples 
-is computed per site by `expand_ϕm_linpopcovar!`.
+is computed per site by `expand_ϕm_ζsP_resid_cov`.
 
 The outputs of `app` for B are assumed in (0,1), e.g. by a logistic activation,
 and are mapped to `b_width * (2y - 1)`, i.e. B within (-b_width, b_width).

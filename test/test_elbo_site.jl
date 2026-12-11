@@ -430,7 +430,7 @@ end
     # population covariates residuals, ζsP_resid_cov
     h21 = h2.helpers_indiv[1]
     CP.sample_ζsP!(h2.μζP, h2.ζsP_resid, h2.logσ_ζP, approx, rnormPM.P, ϕqPc, cor_ends.P, h2.sample_buffers) 
-    ζsP_resid_cov2 = CP.view_rP_linpopcovar(h2.ζsP_resid, pbm_covar_indices2, g2)
+    ζsP_resid_cov2 = CP.view_ζsP_resid_cov(h2.ζsP_resid, pbm_covar_indices2, g2)
     ϕm = randn(rng, n_M2)
     inputs = CA.ComponentVector(ϕqIc=ϕqIc, ϕm = ϕm, θsP= θsP1)
     CP.compute_nelboi_z!(h21, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, inputs.ϕm, inputs.ϕqIc, 
@@ -476,9 +476,9 @@ end
     # need to set θsP_ and ϕqIc_ in hw_channel to pass to 
     CP.with_each_channel_element(gradh2.hw_channel) do hwi_tup
         hwi, _ = hwi_tup
-        copyto!(subarray(hwi.θsP_ϕm_ϕqI_vv,Val(1)), θsP_)
-        copyto!(subarray(hwi.θsP_ϕm_ϕqI_vv,Val(3)), CA.getdata(ϕqIc_))
-        CP.copyto_rP_vv!(hwi.θsP_ϕm_ϕqI_vv, ζsP_resid_cov2)
+        copyto!(subarray(hwi.θsP_ϕm_ϕqI_resP_vv,Val(1)), θsP_)
+        copyto!(subarray(hwi.θsP_ϕm_ϕqI_resP_vv,Val(3)), CA.getdata(ϕqIc_))
+        CP.copyto_ζsP_resid_cov_vv!(hwi.θsP_ϕm_ϕqI_resP_vv, ζsP_resid_cov2)
     end
     cl = HVI.ForwardDiffGradNelboiZCl(
         approx, ϕqIc, gradh2.dϕm_shared, gradh2.hw_channel, cor_ends.M, transM,
@@ -1319,12 +1319,12 @@ end
     ζsP_resid_cov = ζsP[pbm_covar_indices2, :] .- vec(sum(ζsP[pbm_covar_indices2, :]; dims = 2)) ./ n_MC
     ϕm_mc = zeros(n_ML, n_MC)
     ϕm1 = yL[:, 1]
-    ϕm_pos = copy(CP.expand_ϕm_linpopcovar!(ϕm_mc, ϕm1, ζsP_resid_cov, n_θM))
+    ϕm_pos = copy(CP.expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm1, ζsP_resid_cov, n_θM))
     @test size(ϕm_pos) == (n_M, n_MC)
     B = reshape(ϕm1[(n_M+1):end], n_θM, n_covPL)
     @test ϕm_pos[1:n_θM, :] ≈ ϕm1[1:n_θM] .+ B * ζsP_resid_cov
     @test ϕm_pos[(n_θM+1):n_M, :] == repeat(ϕm1[(n_θM+1):n_M], 1, n_MC)
-    @test CP.expand_ϕm_linpopcovar!(ϕm_mc, ϕm1, nothing, n_θM) === ϕm1
+    @test CP.expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm1, nothing, n_θM) === ϕm1
     # the mean across residuals is the point prediction at zero residuals
     @test sum(ϕm_pos; dims = 2) ./ n_MC ≈ ϕm1[1:n_M]
     #
@@ -1358,7 +1358,7 @@ end
     nljoint_args_indsL = NamedTuple{keys(indiv_argsL)[2:end]}(values(indiv_argsL)[2:end])
     nljoint_args_indL = NamedTuple{keys(nljoint_args_indsL)}(
         first(zip_eachlastdims(nljoint_args_indsL)))
-    rPL = CP.view_rP_linpopcovar(hL.ζsP_resid, pbm_covar_indices2, gL)
+    rPL = CP.view_ζsP_resid_cov(hL.ζsP_resid, pbm_covar_indices2, gL)
     @test size(rPL) == (n_covPL, n_MC)
     ϕmL1 = hL.ϕms[:, 1]
     ϕqIcL = intϕqIS(ϕL.ϕqI)

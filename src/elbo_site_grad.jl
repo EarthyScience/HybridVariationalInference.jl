@@ -75,7 +75,7 @@ function grad_neg_elbo_sites(
     nljoint_args_indi = NamedTuple{keys(nljoint_args_inds)}(
         first(zip_eachlastdims(nljoint_args_inds)))
     # residuals of population covariates for linear dependence, or nothing
-    ζsP_resid_cov = view_rP_linpopcovar(h.ζsP_resid, pbm_covar_indices, g)
+    ζsP_resid_cov = view_ζsP_resid_cov(h.ζsP_resid, pbm_covar_indices, g)
     gradh = !isempty(grad_elbo_helpers) ? grad_elbo_helpers : 
     #Test.@inferred prepare_gradelbo_helpers(
     prepare_gradelbo_helpers(
@@ -108,9 +108,9 @@ function grad_neg_elbo_sites(
     # because the helpers may be passed as argument (to be reused across calls)
     with_each_channel_element(hw_channel) do hwi_tup
         hwi, _ = hwi_tup
-        copyto!(subarray(hwi.θsP_ϕm_ϕqI_vv,Val(1)), h.θsP)
-        copyto!(subarray(hwi.θsP_ϕm_ϕqI_vv,Val(3)), CA.getdata(ϕqIc))
-        copyto_rP_vv!(hwi.θsP_ϕm_ϕqI_vv, ζsP_resid_cov)
+        copyto!(subarray(hwi.θsP_ϕm_ϕqI_resP_vv,Val(1)), h.θsP)
+        copyto!(subarray(hwi.θsP_ϕm_ϕqI_resP_vv,Val(3)), CA.getdata(ϕqIc))
+        copyto_ζsP_resid_cov_vv!(hwi.θsP_ϕm_ϕqI_resP_vv, ζsP_resid_cov)
     end
     cl = ForwardDiffGradNelboiZCl(
         approx, ϕqIc, dϕm_shared, gradh.hw_channel, cor_ends.M, transM,
@@ -121,7 +121,7 @@ function grad_neg_elbo_sites(
     init = (;
         dϕqI = zero(TF) .* SA.SVector{axis_length(CA.getaxes(ϕqIc)[1])}(ϕqIc),
         dθsP = zero(TF) .* SA.SVector{axis_length(ax_θP)*NMC}(h.θsP), 
-        drP = zero_drP(TF, n_covP_val(g), n_MC_val), )
+        drP = zero_dζsP_resid_cov(TF, n_covP_val(g), n_MC_val), )
     # a1_ = first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
     # Test.@inferred cl(a1_)
     ϕm_it = eachcol(ϕms_buf)
@@ -302,7 +302,7 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
     ax_ϕP = get_axis_θP(cl.nljoint_args_fix.f!)
     n_indiv = size(cl.dϕm_shared,2)
     with_channel_element(cl.hw_channel) do hwi_tup
-        local hwi, hwi_dc, nelboi_vv, θsP_ϕm_ϕqI_vv, grad_θsP, grad_ϕm, grad_ϕqI, grad_rP
+        local hwi, hwi_dc, nelboi_vv, θsP_ϕm_ϕqI_resP_vv, grad_θsP, grad_ϕm, grad_ϕqI, grad_rP
         hwi, hwi_dc = hwi_tup
         #grad_conf = hwi.grad_conf
         nelboi_vv = make_nelboiz_lazy_cls_vv(hi, cl.approx, rnormM, nljoint_args_indi, 
@@ -312,18 +312,18 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
             # θsP_ϕm_ϕqI is preallocated per worker (hwi.θsP_ϕm_ϕqI).
             # Only ϕm (arg[2]) varies per site; θsP (arg[1]) and ϕqIc (arg[3])
             # are filled once before the mapreduce in grad_neg_elbo_sites.
-            θsP_ϕm_ϕqI_vv = hwi.θsP_ϕm_ϕqI_vv
-            copyto!(subarray(θsP_ϕm_ϕqI_vv,Val(2)), ϕm)
-            ForwardDiff.gradient!(hwi.grad_θsP_ϕm_ϕqI_vv, nelboi_vv, θsP_ϕm_ϕqI_vv, 
+            θsP_ϕm_ϕqI_resP_vv = hwi.θsP_ϕm_ϕqI_resP_vv
+            copyto!(subarray(θsP_ϕm_ϕqI_resP_vv,Val(2)), ϕm)
+            ForwardDiff.gradient!(hwi.grad_θsP_ϕm_ϕqI_resP_vv, nelboi_vv, θsP_ϕm_ϕqI_resP_vv, 
                 hwi.grad_conf_nelbo_vv)
-            subarray(hwi.grad_θsP_ϕm_ϕqI_vv, Val(1)), 
-                subarray(hwi.grad_θsP_ϕm_ϕqI_vv, Val(2)), 
-                subarray(hwi.grad_θsP_ϕm_ϕqI_vv, Val(3)),
-                subarray_rP(hwi.grad_θsP_ϕm_ϕqI_vv) # nothing without population covariates
+            subarray(hwi.grad_θsP_ϕm_ϕqI_resP_vv, Val(1)), 
+                subarray(hwi.grad_θsP_ϕm_ϕqI_resP_vv, Val(2)), 
+                subarray(hwi.grad_θsP_ϕm_ϕqI_resP_vv, Val(3)),
+                subarray_ζsP_resid_cov(hwi.grad_θsP_ϕm_ϕqI_resP_vv) # nothing without population covariates
         else
-            θsP = subarray(hwi.θsP_ϕm_ϕqI_vv, Val(1))
-            ϕqI = subarray(hwi.θsP_ϕm_ϕqI_vv, Val(3))
-            θsP, ϕm, ϕqI, subarray_rP(hwi.θsP_ϕm_ϕqI_vv)
+            θsP = subarray(hwi.θsP_ϕm_ϕqI_resP_vv, Val(1))
+            ϕqI = subarray(hwi.θsP_ϕm_ϕqI_resP_vv, Val(3))
+            θsP, ϕm, ϕqI, subarray_ζsP_resid_cov(hwi.θsP_ϕm_ϕqI_resP_vv)
         end
         # need dϕm_shared for each site, cannot reduce during return -> SharedArray
         copyto!(view(cl.dϕm_shared, :, i), grad_ϕm) 
@@ -333,7 +333,7 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
         res = (;
             dϕqI = SA.SVector{axis_length(CA.getaxes(cl.ϕqIc)[1])}(grad_ϕqI),
             dθsP = SA.SVector{axis_length(ax_ϕP)*NMC}(grad_θsP),
-            drP = svector_drP(grad_rP, TF, cl.n_covP_val, cl.n_MC_val),
+            drP = svector_dζsP_resid_cov(grad_rP, TF, cl.n_covP_val, cl.n_MC_val),
         )
     end
 end
@@ -351,11 +351,11 @@ function make_nelboiz_lazy_cls_vv(hi, approx::AbstractHVIApproximation,
         θsP_dual = subarray(vv,Val(1))
         ϕm_dual = subarray(vv,Val(2))
         ϕqIc_dual = CA.ComponentVector(subarray(vv,Val(3)), ax_ϕqI)
-        rP_dual = subarray_rP(vv) 
+        ζsP_resid_cov_dual = subarray_ζsP_resid_cov(vv) 
         compute_nelboi_z!(
             hi, loss_mode, approx, rnormM, nljoint_args_indi,
             ϕm_dual, ϕqIc_dual, θsP_dual, 
-            cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, rP_dual,
+            cor_endsM, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, ζsP_resid_cov_dual,
         )[1]
     end
 end
@@ -537,7 +537,7 @@ function prepare_gradelbo_helpers(
     local nelboiz_vv, θsP_ϕm_ϕqI_vv1, diffchunks_elbo_vv
     nelboiz_vv = make_nelboiz_lazy_cls_vv(hi1, approx, rnormMi, nljoint_args_indi, 
         cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_batchmax, loss_mode, CA.getaxes(ϕqIc)[1], )
-    θsP_ϕm_ϕqI_vv1 = θsP_ϕm_ϕqI_vv(θsP,ϕm,ϕqIc,ζsP_resid_cov)
+    θsP_ϕm_ϕqI_vv1 = θsP_ϕm_ϕqI_resP_vv(θsP,ϕm,ϕqIc,ζsP_resid_cov)
     # chunk size from compile-time lengths for type inference: a lower bound of the 
     # input length, because n_M >= n_θM and the residuals of covariates are not static
     diffchunks_elbo_vv = ForwardDiff.Chunk(min(chunk, 
@@ -553,9 +553,9 @@ function prepare_gradelbo_helpers(
     local h1,h1_dc,h1_tup,hw_channel
     get_helpers_worker = () -> begin
         (;
-            grad_θsP_ϕm_ϕqI_vv = θsP_ϕm_ϕqI_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov),
+            grad_θsP_ϕm_ϕqI_resP_vv = θsP_ϕm_ϕqI_resP_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov),
             grad_conf_nelbo_vv = grad_conf_nelbo_vv(),
-            θsP_ϕm_ϕqI_vv = θsP_ϕm_ϕqI_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov),
+            θsP_ϕm_ϕqI_resP_vv = θsP_ϕm_ϕqI_resP_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov),
         )
     end
     h1 = get_helpers_worker()
@@ -592,29 +592,29 @@ function prepare_gradelbo_helpers(
     )
 end
 # return a 3-entry VcatVecView for ζsP_resid_cov == nothing
-@inline θsP_ϕm_ϕqI_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov::Nothing) = VcatVecViews(
+@inline θsP_ϕm_ϕqI_resP_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov::Nothing) = VcatVecViews(
     similar(θsP), similar(ϕm), similar(CA.getdata(ϕqIc)) ) 
 # with linear dependence on population covariates, their residuals are the 4th input
-@inline θsP_ϕm_ϕqI_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov::AbstractMatrix) = VcatVecViews(
+@inline θsP_ϕm_ϕqI_resP_vv(θsP, ϕm, ϕqIc, ζsP_resid_cov::AbstractMatrix) = VcatVecViews(
     similar(θsP), similar(ϕm), similar(CA.getdata(ϕqIc)), similar(ζsP_resid_cov)) 
 
 # residuals of population covariates, the 4th subarray, if present, otherwise nothing
-@inline subarray_rP(vv::VcatVecViews) = _subarray_rP(vv.args)
-@inline _subarray_rP(args::NTuple{3,Any}) = nothing
-@inline _subarray_rP(args::NTuple{4,Any}) = parent(args[4])
+@inline subarray_ζsP_resid_cov(vv::VcatVecViews) = _subarray_ζsP_resid_cov(vv.args)
+@inline _subarray_ζsP_resid_cov(args::NTuple{3,Any}) = nothing
+@inline _subarray_ζsP_resid_cov(args::NTuple{4,Any}) = parent(args[4])
 
-@inline copyto_rP_vv!(vv::VcatVecViews, ::Nothing) = vv
-@inline copyto_rP_vv!(vv::VcatVecViews, ζsP_resid_cov::AbstractMatrix) = 
+@inline copyto_ζsP_resid_cov_vv!(vv::VcatVecViews, ::Nothing) = vv
+@inline copyto_ζsP_resid_cov_vv!(vv::VcatVecViews, ζsP_resid_cov::AbstractMatrix) = 
     (copyto!(subarray(vv, Val(4)), ζsP_resid_cov); vv)
 
 # cotangents of the residuals of population covariates of a site as a static vector 
 # of length n_covP*n_MC, to be summed across sites during the mapreduce.
 # Without population covariates, an empty vector.
-@inline zero_drP(::Type{TF}, ::Val{NCOVP}, ::Val{NMC}) where {TF, NCOVP, NMC} = 
+@inline zero_dζsP_resid_cov(::Type{TF}, ::Val{NCOVP}, ::Val{NMC}) where {TF, NCOVP, NMC} = 
     zero(SA.SVector{NCOVP*NMC, TF})
-@inline svector_drP(::Nothing, ::Type{TF}, ::Val{NCOVP}, ::Val{NMC}) where {TF, NCOVP, NMC} = 
-    zero_drP(TF, Val(NCOVP), Val(NMC))
-@inline svector_drP(grad_rP::AbstractArray, ::Type{TF}, ::Val{NCOVP}, ::Val{NMC}
+@inline svector_dζsP_resid_cov(::Nothing, ::Type{TF}, ::Val{NCOVP}, ::Val{NMC}) where {TF, NCOVP, NMC} = 
+    zero_dζsP_resid_cov(TF, Val(NCOVP), Val(NMC))
+@inline svector_dζsP_resid_cov(grad_rP::AbstractArray, ::Type{TF}, ::Val{NCOVP}, ::Val{NMC}
     ) where {TF, NCOVP, NMC} = SA.SVector{NCOVP*NMC, TF}(grad_rP)
 
 """
