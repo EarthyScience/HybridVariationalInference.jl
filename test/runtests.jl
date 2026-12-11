@@ -61,6 +61,7 @@ const GROUP = get(ENV, "GROUP", "All") # defined in in CI.yml
                 @safetestset "util" include("test/test_util.jl")
                 @safetestset "elbo_sites" include("test/test_elbo_site.jl")
                 @safetestset "elbo_sites_doubleMM" include("test/test_elbo_site_doubleMM.jl")
+                @safetestset "solve_record" include("test/test_solve_record.jl")
             end
         end
 
@@ -83,6 +84,7 @@ const GROUP = get(ENV, "GROUP", "All") # defined in in CI.yml
         @time @safetestset "util" include("test_util.jl")
         @time @safetestset "elbo_sites" include("test_elbo_site.jl")
         @time @safetestset "elbo_sites_doubleMM" include("test_elbo_site_doubleMM.jl")
+        @time @safetestset "solve_record" include("test_solve_record.jl")
     end
 
     () -> begin

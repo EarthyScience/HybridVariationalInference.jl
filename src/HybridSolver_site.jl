@@ -25,6 +25,79 @@ function CommonSolve.solve(prob::AbstractHybridProblem, args...; kwargs...)
     rng = Random.default_rng()
     solve(rng, prob, args...; kwargs...)
 end
+"""
+    solve([rng::AbstractRNG,] prob::AbstractHybridProblem, solver::HybridSolverSite,
+        loss_mode::AbstractElboLossMode = NegElbo(); epochs, kwargs...)
+
+Optimize the parameters `ϕ` of the hybrid variational approximation of `prob`
+by stochastic gradient descent across batches of training sites.
+
+After each `epochs_eval` epochs, the loss of the test sites is evaluated with
+`n_MC_test_val` samples, using the same random numbers in each evaluation,
+so that changes in `loss_test` are due to changes in `ϕ` rather than to
+Monte-Carlo noise.
+The parameters with the lowest moving mean of the last `n_loss_smooth`
+test losses are kept as `ϕ_best`.
+With `loss_mode = NegLogDensity()`, a single sample is used, i.e. a point fit.
+
+# Keyword arguments
+- `scenario`: `Val` of a Tuple of Symbols configuring the problem
+- `ϕ0c`: initial parameters, a NamedTuple `(;ϕg, ϕqP, ϕqI)`
+- `epochs`: maximum number of epochs, i.e. passes through all training batches
+- `epochs_callback`: print progress every `epochs_callback` epochs
+- `show_train_loss`: set to `Val(true)` to also print the loss of all training sites
+- `patience`: stop after this number of test evaluations without improvement,
+  `nothing` to train for all `epochs`
+- `min_delta`: minimum decrease of the moving mean of `loss_test` to count as improvement
+- `epochs_eval`: evaluate `loss_test` every `epochs_eval` epochs
+- `restore_best = true`: return `ϕ_best` instead of the parameters after the last epoch
+- `n_loss_smooth`: number of recent `loss_test` evaluations in the moving mean
+- `p_old=0.8`: keep a parameter state at roughly `p_old * epoch_best` for restarting
+- `record_batches_best=false`: return parameters after batches of `epoch_best`,
+  see `batches_best` below
+- `record_epochs_best=false`: return parameters at the end of the epochs before `epoch_best`,
+  see `epochs_best` below
+- `n_epochs_record=16`: number of epochs before `epoch_best` to record
+
+# Value
+A NamedTuple with components
+- `ϕc`: optimized parameters, a NamedTuple `(;ϕg, ϕqP, ϕqI)` with the parameters
+  of the machine-learning model, `ϕg`, and of the posterior approximation,
+  `ϕqP` and `ϕqI`, as ComponentVectors.
+  This is `ϕ_best` if `restore_best` and an improvement was recorded,
+  otherwise the parameters after the last epoch.
+- `h0`, `h0_test`: preallocated helpers for computing the loss of
+  a training batch and of the test sites respectively.
+- `loss_test_best`: lowest moving mean of `loss_test`, `Inf` if fewer than
+  `n_loss_smooth` evaluations were done.
+- `epoch_best`: epoch at which `loss_test_best` was attained, i.e. after which
+  `ϕ_best` was recorded, 0 if none.
+- `loss_test_hist`: Vector of tuples `(epoch, loss_test)` of all evaluations,
+  starting with the initial parameters at epoch 0.
+- `ϕc_old`, `epoch_old`: parameters at an earlier epoch in about
+  `[p_old^2, p_old] * epoch_best`, e.g. for restarting from a less overfitted state.
+- `batches_best`: Vector of tuples `(i_batch, ϕc)` of parameters after
+  updating with batch `i_batch` in epoch `epoch_best`,
+  or `nothing` if not `record_batches_best` or no improvement was recorded.
+  States before the first and after the last batch are omitted, because they are
+  the last entry of `epochs_best` and `ϕc` (with `restore_best`).
+  At most 32 batches are recorded, see [`get_batch_indices_record`](@ref).
+- `epochs_best`: Vector of tuples `(epoch, ϕc)` of parameters at the end of
+  the `n_epochs_record` epochs before `epoch_best`, where epoch 0 denotes
+  the initial parameters,
+  or `nothing` if not `record_epochs_best` or no improvement was recorded.
+- `loss_test_fun`: function `ϕ -> loss_test` that computes the test loss as
+  in `loss_test_hist`, with the same random numbers.
+  It expects plain arrays, i.e. call it as `loss_test_fun(map(CA.getdata, ϕc))`.
+  It modifies `h0_test`.
+
+# Example
+```julia
+res = solve(rng, prob, solver; scenario, epochs = 1000, patience = 200,
+    record_batches_best = true, record_epochs_best = true)
+loss_batches = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]
+```
+"""
 function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver::HybridSolverSite{NMC_ELBO,NMCT_ELBO},
     loss_mode::AbstractElboLossMode = NegElbo(); 
     scenario=Val(()), 
@@ -38,6 +111,9 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     restore_best = true, # return parameters of best loss_test instead of last
     n_loss_smooth = loss_mode isa NegLogDensity ? 1 : 10, # number of recent loss_test evaluations averaged for early stopping
     p_old = 0.9, # keep a parameter state at roughly p_old * epoch_best for restarting
+    record_batches_best = false, # return parameters after each batch of epoch_best
+    record_epochs_best = false, # return parameters at the end of the epochs before epoch_best
+    n_epochs_record = 16, # number of epochs before epoch_best to record
 ) where {NMC_ELBO, NMCT_ELBO, TRAIN}
     NMC = loss_mode isa NegLogDensity ? 1 : NMC_ELBO
     NMCT = loss_mode isa NegLogDensity ? 1 : NMCT_ELBO
@@ -115,7 +191,9 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     # draw test random numbers only once, so that changes in loss_test
     # are due to changes in ϕ rather than to MC noise
     randnPM!(rng, rnormPM_test)
-    loss_test0 = neg_elbo_sites!(h0_test, loss_mode, ϕ, rnormPM_test, sample_args_test, indiv_args_test, nljoint_args_fix_test)
+    loss_test_fun = ϕ -> neg_elbo_sites!(h0_test, loss_mode, ϕ, rnormPM_test,
+        sample_args_test, indiv_args_test, nljoint_args_fix_test)
+    loss_test0 = loss_test_fun(ϕ)
     @show loss_test0
     loss_test = loss_test0
     ϕ_best = map(copy, ϕ)
@@ -123,6 +201,22 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     # [p_old^2, p_old] * epoch_best
     ϕ_old1, ϕ_old2 = map(copy, ϕ), map(copy, ϕ)
     epoch_old1, epoch_old2 = 0, 0
+    # two buffers of parameters after selected batches i of an epoch:
+    # current epoch and epoch_best, swapped when ϕ_best is updated
+    n_batches = length(train_loader)
+    i_batches_record = get_batch_indices_record(n_batches)
+    # position in buffer for state after batch i, 0 if not recorded
+    islot_batch = zeros(Int, n_batches)
+    islot_batch[i_batches_record] .= eachindex(i_batches_record)
+    ϕ_batches = record_batches_best ? [map(copy, ϕ) for _ in i_batches_record] : nothing
+    ϕ_batches_best = record_batches_best ? [map(copy, ϕ) for _ in i_batches_record] : nothing
+    # ring buffer of parameters at the end of the last n_epochs_record epochs,
+    # with initial state as epoch 0 in slot 1, and its copy taken when ϕ_best is updated
+    ϕ_epochs = record_epochs_best ? [map(copy, ϕ) for _ in 1:n_epochs_record] : nothing
+    ϕ_epochs_best = record_epochs_best ? [map(copy, ϕ) for _ in 1:n_epochs_record] : nothing
+    epochs_ring = fill(-1, n_epochs_record) # epoch stored in each slot, -1 if empty
+    epochs_ring[1] = 0
+    epochs_ring_best = copy(epochs_ring)
     # best moving mean of the last n_loss_smooth evaluations of loss_test
     loss_test_best = oftype(loss_test0, Inf)
     epoch_best = 0
@@ -131,6 +225,10 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     stime = time()
     for epoch in 1:epochs
         is_testmode = false
+        is_callback = (epoch % epochs_callback) == 0
+        is_eval = is_callback || (epoch % epochs_eval) == 0
+        # ϕ_best can only be updated in evaluated epochs
+        is_record = record_batches_best && is_eval
         #i,data_batch_ = first(enumerate(train_loader))
         for (i, data_batch_) in enumerate(train_loader)
             indiv_args = NamedTuple{keys(indiv_args_test)}(data_batch_)
@@ -153,11 +251,13 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
             else
                 Optimisers.update!(opt_state, ϕ, grad_cv)
             end
+            if is_record && islot_batch[i] != 0
+                foreach(copyto!, ϕ_batches[islot_batch[i]], ϕ)
+            end
         end
-        is_callback = (epoch % epochs_callback) == 0
-        if is_callback || (epoch % epochs_eval) == 0
+        if is_eval
             # compute loss for test data
-            loss_test = neg_elbo_sites!(h0_test, loss_mode, ϕ, rnormPM_test, sample_args_test, indiv_args_test, nljoint_args_fix_test)
+            loss_test = loss_test_fun(ϕ)
             push!(loss_test_hist, (epoch, loss_test))
             # only count changes in the moving mean, because loss_test scatters
             n_eval = length(loss_test_hist) - 1 # exclude the epoch-0 entry
@@ -166,6 +266,14 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
                 if loss_test_mean < loss_test_best - min_delta
                     loss_test_best, epoch_best, n_bad = loss_test_mean, epoch, 0
                     foreach(copyto!, ϕ_best, ϕ)
+                    if record_batches_best
+                        ϕ_batches_best, ϕ_batches = ϕ_batches, ϕ_batches_best
+                    end
+                    if record_epochs_best
+                        # ring holds epochs before current epoch, which is stored below
+                        foreach((ϕd, ϕs) -> foreach(copyto!, ϕd, ϕs), ϕ_epochs_best, ϕ_epochs)
+                        copyto!(epochs_ring_best, epochs_ring)
+                    end
                     if epoch_old2 <= p_old * epoch
                         # newer snapshot becomes the older one, reuse its memory for current state
                         ϕ_old1, ϕ_old2 = ϕ_old2, ϕ_old1
@@ -177,6 +285,11 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
                     n_bad += 1
                 end
             end
+        end
+        if record_epochs_best
+            islot = mod1(epoch + 1, n_epochs_record)
+            foreach(copyto!, ϕ_epochs[islot], ϕ)
+            epochs_ring[islot] = epoch
         end
         if is_callback
             ttime = time() - stime
@@ -195,8 +308,35 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     end
     # if the smoothing window was never filled, there is no best ϕ
     ϕ_ret = (restore_best && epoch_best > 0) ? ϕ_best : ϕ
+    # vectors of tuples (i_batch, ϕc) and (epoch, ϕc)
+    batches_best = (record_batches_best && epoch_best > 0) ?
+        [(i, attach_axes(ϕb, ϕc)) for (i, ϕb) in zip(i_batches_record, ϕ_batches_best)] :
+        nothing
+    # sort ring buffer chronologically and omit empty slots
+    islots = filter(i -> epochs_ring_best[i] >= 0, sortperm(epochs_ring_best))
+    epochs_best = (record_epochs_best && epoch_best > 0) ?
+        [(epochs_ring_best[i], attach_axes(ϕ_epochs_best[i], ϕc)) for i in islots] : nothing
     (;ϕc = attach_axes(ϕ_ret, ϕc), h0, h0_test, loss_test_best, epoch_best, loss_test_hist,
-        ϕc_old = attach_axes(ϕ_old1, ϕc), epoch_old = epoch_old1)
+        ϕc_old = attach_axes(ϕ_old1, ϕc), epoch_old = epoch_old1,
+        batches_best, epochs_best, loss_test_fun)
+end
+
+"""
+    get_batch_indices_record(n_batches; n_max = 32, n_last = 16)
+
+Indices of batches after which parameters are recorded.
+The states before the first and after the last batch are omitted, because they
+are available as the end of the previous epoch and as the end of the epoch.
+If there are more than `n_max` remaining states, record the
+states after the last `n_last` of them, and states after batches spaced
+about equally between the first batch and those.
+"""
+function get_batch_indices_record(n_batches; n_max = 32, n_last = 16)
+    n_batches - 1 <= n_max && return collect(1:(n_batches - 1))
+    i_first_last = n_batches - n_last
+    # n_max - n_last states equally spaced in [1, i_first_last)
+    i_mid = round.(Int, range(1, i_first_last, length = n_max - n_last + 1))[1:end-1]
+    vcat(i_mid, i_first_last:(n_batches - 1))
 end
 
 function prepare_elbo_helpers(prob::AbstractHybridProblem; scenario=(), 
