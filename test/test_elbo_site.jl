@@ -483,7 +483,7 @@ end
     cl = HVI.ForwardDiffGradNelboiZCl(
         approx, ϕqIc, gradh2.dϕm_shared, gradh2.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_ind1)), nljoint_args_fix, n_indiv_batch, loss_mode, n_MC_val,
-        gradh2.drPvecs)    
+        Val(n_covP2))    
    function alloc_forwarddiff_grad_nelboi_z(hi, rnormM, nljoint_args_indi, ϕm_, i, cl)
         loop_forwarddiff_grad_nelboi_z(1, hi, rnormM, nljoint_args_indi, ϕm_, i, cl, true)
         @test (@allocated loop_forwarddiff_grad_nelboi_z(100, hi, rnormM, nljoint_args_indi, ϕm_, i, cl, true)) == 0

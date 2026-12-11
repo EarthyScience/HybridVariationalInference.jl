@@ -366,17 +366,19 @@ is computed per site by `expand_ϕm_linpopcovar!`.
 The outputs of `app` for B are assumed in (0,1), e.g. by a logistic activation,
 and are mapped to `b_width * (2y - 1)`, i.e. B within (-b_width, b_width).
 """
-struct LinearPopCovarApplicator{A,FT} <: AbstractModelApplicator
+struct LinearPopCovarApplicator{A,FT,NCOVP} <: AbstractModelApplicator
     app::A
     n_θM::Int
-    n_covP::Int
+    # number of population covariates as a value type, so that the sizes of 
+    # their reduced cotangents are known at compile time
+    n_covP_val::Val{NCOVP} 
     b_width::FT
 end
 @functor LinearPopCovarApplicator (app,)
 
 function LinearPopCovarApplicator(app::AbstractModelApplicator, n_θM::Integer, 
     n_covP::Integer; b_width = 1.0f0)
-    LinearPopCovarApplicator(app, Int(n_θM), Int(n_covP), b_width)
+    LinearPopCovarApplicator(app, Int(n_θM), Val(Int(n_covP)), b_width)
 end
 
 """
@@ -386,7 +388,17 @@ Number of outputs of `g` for the coefficients of linear dependence on population
 covariates. Zero, except for [`LinearPopCovarApplicator`](@ref).
 """
 n_outputs_linpopcovar(::AbstractModelApplicator) = 0
-n_outputs_linpopcovar(app::LinearPopCovarApplicator) = app.n_θM * app.n_covP
+n_outputs_linpopcovar(app::LinearPopCovarApplicator{A,FT,NCOVP}) where {A,FT,NCOVP} = 
+    app.n_θM * NCOVP
+
+"""
+    n_covP_val(g::AbstractModelApplicator)
+
+Number of population covariates, whose residuals the ML-model outputs depend on, 
+as a value type, `Val(n_covP)`. `Val(0)`, except for [`LinearPopCovarApplicator`](@ref).
+"""
+n_covP_val(::AbstractModelApplicator) = Val(0)
+n_covP_val(app::LinearPopCovarApplicator) = app.n_covP_val
 
 function apply_model(app::LinearPopCovarApplicator, x, ϕ; kwargs...)
     y = apply_model(app.app, x, ϕ; kwargs...)

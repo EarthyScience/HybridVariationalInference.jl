@@ -151,9 +151,11 @@ Shared by neg_elbo_sites! and grad_neg_elbo_sites to keep them in sync.
 """
 view_rP_linpopcovar(ζsP_resid, ::Nothing, g) = nothing
 function view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, 
-    g::LinearPopCovarApplicator) 
+    g::LinearPopCovarApplicator{A,FT,NCOVP}) where {A,FT,NCOVP}
     isempty(pbm_covar_indices) && error(
         "Got an empty pbm_covar_indices argument. Provide either nothing or non-empty indices.")
+    length(pbm_covar_indices) == NCOVP || error(
+        "Expected $NCOVP population covariates by g, but got pbm_covar_indices = $pbm_covar_indices.")
     view(ζsP_resid, pbm_covar_indices, :)
 end
 view_rP_linpopcovar(ζsP_resid, pbm_covar_indices::AbstractVector, g) = error(

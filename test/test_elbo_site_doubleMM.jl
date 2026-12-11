@@ -268,7 +268,8 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
     res_elbo.ϕc.ϕqP
     exp.(res_elbo.ϕc.ϕqP.μζP) # ok before
     n_sample_pred = 60
-    hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob, res_elbo.ϕc; scenario, n_sample_pred);
+    hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob, res_elbo.ϕc; scenario, n_sample_pred,
+        keys_predict_pop = (:ζsP, :θsP));
     @test eltype(hp_stat[1]) == eltype(hp_stat[2]) == eltype(ϕ0c.ϕqP)
     hp_stat.θsP[1,:]  
     #hp_stat.θsP[2,:]  # fails with :omitr0
