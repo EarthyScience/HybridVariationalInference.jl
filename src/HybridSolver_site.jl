@@ -252,8 +252,8 @@ function predict_point(prob::AbstractHybridProblem, ϕc, data::Union{Tuple,Named
     predict_point(prob, ϕc, dataloader; kwargs...)
 end
 function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Val(()),
-    keys_predict_indiv = (:ζsM, :θsM, :y),
-    keys_predict_pop = (:ζsP, :θsP),
+    keys_predict_indiv = (:θsM, :y),
+    keys_predict_pop = (:θsP,),
     elbo_helpers = prepare_elbo_helpers(prob; scenario, ϕc, 
         y_o = first(dataloader)[3], 
         n_MC=1, use_diff_cache = Val(false)), 
@@ -384,6 +384,32 @@ function predict_point_ML(prob::AbstractHybridProblem, ϕc, dataloader; scenario
     end
 end
 
+"""
+    predict_stat(prob, ϕc; scenario)
+    predict_stat(prob, ϕc, data; scenario, n_batch)
+    predict_stat(prob, ϕc, dataloader; scenario)
+
+Predict summary statistics of the posterior distribution.
+Returns a 2-Tuple of population-level and individual-level NamedTuples of
+posterior components.
+
+Population level components (default `keys_predict_pop = (:θsP,)`) are among
+- `:θsP`: parameters at original untransformed scale
+- `:ζsM`: parameters at transformed MVN scale
+They are matrices (n_θP x n_stat).
+
+Population level components (default `keys_predict_indiv = (:θsM, :y)`) are among
+- `:θsM`: parameters at original untransformed scale
+- `:ζsM`: parameters at transformed MVN scale
+- `:y`: observations
+- `:nLy`: negative log-Likelihood of the observations given the prediction
+They are matrices (n_comp x n_stat x n_indiv).
+
+Possible statistics (default `keys_stat = (:mean, :std, :q025, :q975, :mode, :median)`) 
+are among `:mean, :std, :q025, :q975, :mode, :median`.
+
+Without `data` or `dataloader`, predict for all training sites.
+"""
 function predict_stat(rng, prob::AbstractHybridProblem, ϕc; scenario=(), kwargs...)
     dataloader_s = get_hybridproblem_train_dataloader(prob; scenario)
     dataloader = unshuffle_dataloader(dataloader_s)
@@ -397,8 +423,8 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, data::Union{Tuple,N
     predict_stat(rng, prob, ϕc, dataloader; kwargs...)
 end
 function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenario=(),
-    keys_predict_indiv = (:ζsM, :θsM, :y),
-    keys_predict_pop = (:ζsP, :θsP),
+    keys_predict_indiv = (:θsM, :y),
+    keys_predict_pop = (:θsP,),
     keys_stat::Tuple{Vararg{Symbol}} = (:mean, :std, :q025, :q975, :mode, :median),
     n_sample_pred = 400,
     elbo_helpers = prepare_elbo_helpers(prob; scenario, ϕc, 
@@ -488,9 +514,17 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
             end
         else
             for key in keys_predict_indiv
-                for i_batch in 1:n_indiv_batch
-                    compute_stat!(view(hi_agg_batch[key],:,:,i_batch), 
-                        h0p.helpers_indiv[i_batch][key]; keys_stat)
+                for ii_batch in 1:n_indiv_batch
+                    #i_indiv_train = indiv_args.i_indiv_train[i_batch]
+                    # computing aggregate statistics on invalid rows (pred NA) may fail
+                    row_valid = (key ∈ (:y, :nLy)) ? indiv_args.datarow_valid[:,ii_batch] : Colon()
+                    if row_valid != Colon()
+                        view(hi_agg_batch[key],.!row_valid,:,ii_batch) .= eltype(hi_agg_batch[key])(NaN)
+                    end
+                    # TODO replace single compute_stat! by overloaded compute_stat(Val{stat}) for extending statistics
+                    compute_stat!(view(hi_agg_batch[key],row_valid,:,ii_batch), 
+                        h0p.helpers_indiv[ii_batch][key][row_valid,:]; keys_stat)
+                    #view(hi_agg_batch[key],:,:,i_batch)
                 end
             end
         end

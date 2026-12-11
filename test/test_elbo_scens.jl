@@ -74,12 +74,11 @@ function test_scen(scenario, call_only = true)
     #scatterplot(ζms_elbo[1,:], ζms_elbo[end,:])
     @test all(map(x -> all(isfinite, x), res_elbo.ϕc))
     #
-    keys_predict_indiv = (:ζsM, :nLy)
+    keys_predict_indiv = (:ζsM, :θsM, :nLy, :y)
     pred_point_pop, pred_point_ind = HVI.predict_point(prob, res_elbo.ϕc; keys_predict_indiv)
     @test size(pred_point_ind.ζsM,2) == get_hybridproblem_n_indiv_train(prob; scenario)
     # pred_point_ind.nLy # may use to inspect largest deviations
     #
-    # predicting y fails in the presence of NaN
     pred_pop, pred_ind = HVI.predict_stat(rng, prob, res_elbo.ϕc; keys_predict_indiv)
     @test size(pred_ind[1],3) == get_hybridproblem_n_indiv_train(prob; scenario) 
     size(pred_ind.nLy) # n_obs x n_stat x n_indiv
