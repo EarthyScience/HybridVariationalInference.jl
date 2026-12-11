@@ -472,7 +472,6 @@ end
     ϕqIc_ = view(inputs, Val(:ϕqIc))
     θsP_  = view(inputs, Val(:θsP))
     dϕm_shared = gradh2.dϕm_shared
-    dθsP = gradh2.dθsP
     # need to set θsP_ and ϕqIc_ in hw_channel to pass to 
     CP.with_each_channel_element(gradh2.hw_channel) do hwi_tup
         hwi, _ = hwi_tup
@@ -491,14 +490,7 @@ end
         @test (@allocated loop_forwarddiff_grad_nelboi_z(100, hi, rnormM, nljoint_args_indi, ϕm_, i, cl, nothing)) == 0
     end
     alloc_forwarddiff_grad_nelboi_z(h21, rnormPM.M[1], nljoint_args_ind1, ϕm_, 1, cl)
-
-    #@usingany Cthulhu
-    #@descend_code_warntype tmp_g(h21, rnormM1, nljoint_args_ind1, inputs, 1, dϕm_shared, nothing, hw_channel)
-    #@descend_code_warntype tmp_g2(h21, rnormM1, nljoint_args_ind1, inputs, 1, dϕm_shared, nothing, hw_channel)
-    #@usingany BenchmarkTools
-    #@benchmark tmp_g($h21, $rnormM1, $nljoint_args_ind1, $inputs, 1, $dϕm_shared, true, $hw_channel)
-    #@profview_allocs loop_forwarddiff_grad_nelboi_z(10_000, h21, approx, rnormM1, nljoint_args_ind1, 1,  ϕm_, ϕqIc_, θsP_, dϕm_shared, dθsP,   hw_channel,          nothing,       cor_ends.M, transM,         nljoint_args_fix, n_MC_val)
-
+    #
     approx2 = MeanHVIApproximation()
     hiM1 = h0M.helpers_indiv[1]
     coef_logσ_ζMs = zeros(length(ϕqIc.logσ_ζM),2)

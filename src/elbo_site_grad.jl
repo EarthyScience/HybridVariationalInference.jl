@@ -121,7 +121,7 @@ function grad_neg_elbo_sites(
     init = (;
         dϕqI = zero(TF) .* SA.SVector{axis_length(CA.getaxes(ϕqIc)[1])}(ϕqIc),
         dθsP = zero(TF) .* SA.SVector{axis_length(ax_θP)*NMC}(h.θsP), 
-        drP = zero_dζsP_resid_cov(TF, n_covP_val(g), n_MC_val), )
+        dζsP_resid_cov = zero_dζsP_resid_cov(TF, n_covP_val(g), n_MC_val), )
     # a1_ = first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
     # Test.@inferred cl(a1_)
     ϕm_it = eachcol(ϕms_buf)
@@ -139,20 +139,18 @@ function grad_neg_elbo_sites(
     ∂elbo_∂θP = gradh.∂elbo_∂θP
     copyto!(∂elbo_∂θP, res.dθsP)
     copyto!(gradh.dϕqIc, res.dϕqI)
-    # other gradients are one, calculated from formula
+    set_∂elbo_∂ζPresid!(gradh.∂elbo_∂ζPresid, res.dζsP_resid_cov, pbm_covar_indices)
+    # other gradients are one, calculated from formula (maybe different for other lossmodes)
     set_∂elbo_∂logσ_ζP!(gradh.∂elbo_∂logσ_ζP, loss_mode)
     ∂elbo_∂ladJacTP = -one(TF)
     #
     # pullback gradients of ϕqm -> gradh.dϕg
     gradh.pullback_g_apply!(gradh.dϕg, ϕms_buf, ∂elbo_∂ϕqm, ϕg, xM, g, is_testmode)
-    # population covariates do not enter g but the per-site computation: 
-    # sum their cotangents across sites
-    set_∂elbo_∂ϕm_∂ζPresid!(gradh.∂elbo_∂ϕm_∂ζPresid, res.drP, ζsP_resid_cov, pbm_covar_indices)
     #
-    # pullback gradients of ∂elbo_∂θP to ∂elbo_∂θP_∂ζP
-    ∂elbo_∂θP_∂ζP = gradh.∂elbo_∂θP_∂ζP
+    # pullback gradients of ∂elbo_∂θP and ∂elbo_∂ladJacTP to dζP
+    dζP = gradh.dζP
     gradh.pullback_cl_transformζsP!(
-        ∂elbo_∂θP_∂ζP, 
+        dζP, 
         ∂elbo_∂θP,
         ∂elbo_∂ladJacTP,
         h.θsP,
@@ -160,17 +158,12 @@ function grad_neg_elbo_sites(
         h.ζsP,
         )
     #
-    # pullback gradients of ∂elbo_∂ζP, ∂elbo_∂ϕm_∂ζPresid, and ∂elbo_∂logσ_ζP to dϕqP
-    gradh.∂ζP .= ∂elbo_∂θP_∂ζP 
+    # pullback gradients of dζP and gradh.∂elbo_∂ζPresid to dμζP and dζsP_resid
     #gradh.dμζP .= sum(gradh.∂ζP; dims=2)  # in forward broadcasted to each column
-    sum!(gradh.dμζP, gradh.∂ζP) # same as line above but without allocating
-    gradh.dζsP_resid .= gradh.∂ζP .+ gradh.∂elbo_∂ϕm_∂ζPresid
-    # ∂ζP = ∂elbo_∂θP_∂ζP .+ gradh.∂elbo_∂ϕm_∂ζPresid
-    # dμζP = sum(∂ζP; dims=2)  # in forward broadcasted to each column
-    # dζsP_resid = ∂ζP
+    sum!(gradh.dμζP, dζP) # same as line above but without allocating
+    gradh.dζsP_resid .= dζP .+ gradh.∂elbo_∂ζPresid
     #
-    # pullback_add_resids! = get_pullback_add_resids!(h.ζsP; n_θP, n_MC)
-    # pullback_add_resids!(gradh.dμζP, gradh.dζsP_resid, gradh.∂ζP, h.ζsP, h.μζP, h.ζsP_resid)
+    # pullback_dμζP, gradh.dζsP_resid and gradh.∂ζP to dϕqPc
     if length(h.μζP) != 0
         pullack_set_ζsP!(gradh.dϕqPc, loss_mode,
             gradh.dμζP, gradh.dζsP_resid, 
@@ -333,7 +326,7 @@ function forwarddiff_grad_nelboi_z!(hi, rnormM,
         res = (;
             dϕqI = SA.SVector{axis_length(CA.getaxes(cl.ϕqIc)[1])}(grad_ϕqI),
             dθsP = SA.SVector{axis_length(ax_ϕP)*NMC}(grad_θsP),
-            drP = svector_dζsP_resid_cov(grad_rP, TF, cl.n_covP_val, cl.n_MC_val),
+            dζsP_resid_cov = svector_dζsP_resid_cov(grad_rP, TF, cl.n_covP_val, cl.n_MC_val),
         )
     end
 end
@@ -380,8 +373,6 @@ function get_pullback_add_resids!(::AbstractArray{TF}; n_θP, n_MC) where TF
         )
     end
 end
-
-
 
 function get_pullback_cl_sample_ζsP(::AbstractArray{TF}; n_θP, n_MC, sample_buffers) where TF
     #dϕqc, dζsP, dlogσ_ζP, ζsP, logσ_ζP, rnormP, ϕqc)
@@ -463,7 +454,6 @@ function get_pullback_g_apply(::AbstractArray{TG}, ::AbstractArray{TF};
         )
     end
 end
-
 
 function get_pullback_cl_transformζ!(::AbstractArray{TF};  n_θ, n_MC) where {TF}
     θs_buffer = Matrix{TF}(undef, n_θ, n_MC)
@@ -571,13 +561,11 @@ function prepare_gradelbo_helpers(
         dϕg = similar(ϕg),
         dϕqPc = similar(ϕqPc),
         dϕqIc = similar(ϕqIc),
-        dθsP = similar(θsP), 
         ∂elbo_∂θP = similar(θsP),
-        ∂elbo_∂ϕm_∂ζPresid = similar(θsP),
+        ∂elbo_∂ζPresid = similar(θsP),
         ∂elbo_∂logσ_ζP = Vector{TF}(undef, size(θsP,1)),
-        ∂elbo_∂θP_∂ζP = Matrix{TF}(undef, size(θsP)),
+        dζP = Matrix{TF}(undef, size(θsP)),
         ∂elbo_∂ϕqm = Matrix{TF}(undef, n_M, n_batchmax),
-        ∂ζP = similar(θsP),
         dμζP = Vector{TF}(undef, n_θP),
         dζsP_resid = similar(θsP), 
         hw_channel,
@@ -588,7 +576,6 @@ function prepare_gradelbo_helpers(
         # SharedArrays last because of problems with ReferenceRevision
         # MAYBE: change to DistributedArray to allow pmap across machines
         dϕm_shared = SharedArrays.SharedArray{TF}(n_M, n_batchmax), 
-        #dθsP = SharedArrays.SharedArray{TF}(n_θP, n_MC), 
     )
 end
 # return a 3-entry VcatVecView for ζsP_resid_cov == nothing
@@ -618,26 +605,24 @@ end
     ) where {TF, NCOVP, NMC} = SA.SVector{NCOVP*NMC, TF}(grad_rP)
 
 """
-    set_∂elbo_∂ϕm_∂ζPresid!(dζsP_resid, drP, ζsP_resid_cov, pbm_covar_indices)
+    set_∂elbo_∂ζPresid!(dζsP_resid, dζsP_resid_cov, ζsP_resid_cov, pbm_covar_indices)
 
 Set the cotangents of the residuals of population parameters, `dζsP_resid` (n_θP x n_MC),
 that arise from the linear dependence of the ML-model outputs on population covariates:
-the cotangents of the residuals of population covariates, `drP` (n_covP*n_MC, 
+the cotangents of the residuals of population covariates, `dζsP_resid_cov` (n_covP*n_MC, 
 column-major as `ζsP_resid_cov`), already summed across sites, in rows 
 `pbm_covar_indices`, and zero otherwise.
 """
-function set_∂elbo_∂ϕm_∂ζPresid!(dζsP_resid::AbstractArray{T}, drP, ::Nothing, 
-    pbm_covar_indices) where T
-    fill!(dζsP_resid, zero(T))
-end
-function set_∂elbo_∂ϕm_∂ζPresid!(dζsP_resid::AbstractArray{T}, drP, ζsP_resid_cov::AbstractMatrix, 
-    pbm_covar_indices) where T
-    fill!(dζsP_resid, zero(T))
-    n_covP, n_MC = size(ζsP_resid_cov)
-    @assert length(drP) == n_covP * n_MC
-    drP_m = reshape(drP, n_covP, n_MC) 
-    @inbounds for i_MC in 1:n_MC, (ii_covar, covar_ind) in enumerate(pbm_covar_indices)
-        dζsP_resid[covar_ind, i_MC] = drP_m[ii_covar, i_MC]
+function set_∂elbo_∂ζPresid!(dζsP_resid::AbstractArray{T}, dζsP_resid_cov, pbm_covar_indices) where T
+    fill!(dζsP_resid, zero(T))  # zero cotangents for non-covar P components
+    if !isnothing(pbm_covar_indices)
+        n_MC = size(dζsP_resid,2) 
+        n_covP = length(pbm_covar_indices) 
+        @assert length(dζsP_resid_cov) == n_covP * n_MC
+        drP_m = reshape(dζsP_resid_cov, :, n_MC) 
+        @inbounds for i_MC in 1:n_MC, (ii_covar, covar_ind) in enumerate(pbm_covar_indices)
+            dζsP_resid[covar_ind, i_MC] = drP_m[ii_covar, i_MC]
+        end
     end
     dζsP_resid
 end
