@@ -126,13 +126,13 @@ import DifferentiationInterface as DI
     intϕqP = get_concrete(ComponentArrayInterpreter(ϕqPc1))
     intϕqI = get_concrete(ComponentArrayInterpreter(ϕqIc1))
     #
-    xM = randn(eltype(ϕg),n_cov, n_indiv_batch)
-    xP1 = randn(eltype(ϕqP), n_obs, n_indiv_batch)
+    xM = randn(rng, eltype(ϕg),n_cov, n_indiv_batch)
+    xP1 = randn(rng, eltype(ϕqP), n_obs, n_indiv_batch)
     xPvec = CA.ComponentVector(
         S1=range(1.1; length=n_obs, step=0.1),
         S2=range(2.1; length=n_obs, step=0.1)
         )
-    y_o1 = randn(eltype(ϕqP), n_obs, n_indiv_batch)
+    y_o1 = randn(rng, eltype(ϕqP), n_obs, n_indiv_batch)
     y_unc1 = zeros(eltype(ϕqP), n_obs, n_indiv_batch) .+ 0.01
     indiv_args1 = (;xM, xP = xP1, y_o=y_o1, y_unc = y_unc1,
         datarow_valid = trues(n_obs, n_indiv_batch), i_indiv_train = 1:n_indiv_batch) 
@@ -157,8 +157,8 @@ import DifferentiationInterface as DI
          )
     nljoint_args_fix1 =(; nljoint_args_fix..., f! = get_PBModelApplicator(nljoint_args_fix.f!; n_MC_val = Val(1)))
     #
-    ζP = randn(n_θP)
-    ζsP = ζP .+ 0.1 * randn(n_θP, n_MC)
+    ζP = randn(rng, n_θP)
+    ζsP = ζP .+ 0.1 * randn(rng, n_θP, n_MC)
     #
     # without population covariates
     ϕms0 = similar(ϕm1, eltype(ϕqP))
@@ -185,19 +185,18 @@ import DifferentiationInterface as DI
     # size(rnormPM.P)
     approx_spec = CP.DiagonalHVIApproxSpec()
     approx = get_HVIApproximation(approx_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIc1)
-    CP.randnPM!(rng, rnormPM)
     h0 = CP.prepare_elbo_helpers(approx_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M, cor_ends, n_obs);
     h2 = CP.prepare_elbo_helpers(approx_spec, ϕg2, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M = n_M2, cor_ends, n_obs);
     CP.check_elbo_helpers(h0, xM)
     CP.check_elbo_helpers(h2, xM)
-    randn!(h0.θsP) # for testing should initialized to finite values
-    randn!(h2.θsP) # for testing should initialized to finite values
+    randn!(rng, h0.θsP) # for testing should initialized to finite values
+    randn!(rng, h2.θsP) # for testing should initialized to finite values
     h0_point = CP.prepare_elbo_helpers(approx_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC=1, n_M, cor_ends, n_obs);
     h2_point = CP.prepare_elbo_helpers(approx_spec, ϕg2, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC=1, n_M = n_M2, cor_ends, n_obs);
     CP.check_elbo_helpers(h0_point, xM)
     CP.check_elbo_helpers(h2_point, xM)
-    randn!(h0_point.θsP) # for testing should initialized to finite values
-    randn!(h2_point.θsP) # for testing should initialized to finite values
+    randn!(rng, h0_point.θsP) # for testing should initialized to finite values
+    randn!(rng, h2_point.θsP) # for testing should initialized to finite values
     #
     approxM_spec = CP.MeanHVIApproxMatSpec()
     ρsMt = zeros(CP.sumn(n_θM-1))
@@ -209,8 +208,8 @@ import DifferentiationInterface as DI
     approxM = get_HVIApproximation(approxM_spec; ϕqPc=ϕqPc1, ϕqIc=ϕqIcM)
     h0M = CP.prepare_elbo_helpers(approxM_spec, ϕgM, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M = n_θM, cor_ends, n_obs);
     h2M = CP.prepare_elbo_helpers(approxM_spec, ϕg2M, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M = n_θM + n_θM * n_covP2, cor_ends, n_obs);
-    randn!(h0M.θsP) # for testing should initialized to finite values
-    randn!(h2M.θsP) # for testing should initialized to finite values
+    randn!(rng, h0M.θsP) # for testing should initialized to finite values
+    randn!(rng, h2M.θsP) # for testing should initialized to finite values
     #
     ϕqIcS = CA.ComponentVector(;logσ_ζI_base = ϕqIc1.logσ_ζM[1], logσ_ζI_offsets = ϕqIc1.logσ_ζM[2:end] .- ϕqIc1.logσ_ζM[1], ϕqIc1.ρsM)
     intϕqIS = get_concrete(ComponentArrayInterpreter(ϕqIcS))
@@ -219,9 +218,9 @@ import DifferentiationInterface as DI
     h0S = prepare_elbo_helpers(approxS_spec, ϕg, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M, cor_ends, n_obs)
     h2S = prepare_elbo_helpers(approxS_spec, ϕg2, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC, n_M = n_M2, cor_ends, n_obs)
     h2S_point = CP.prepare_elbo_helpers(approxS_spec, ϕg2, ϕqP; n_θP, n_θM, n_indiv_batch, n_MC=1, n_M = n_M2, cor_ends, n_obs)
-    randn!(h0S.θsP) # for testing should initialized to finite values
-    randn!(h2S.θsP) # for testing should initialized to finite values
-    randn!(h2S_point.θsP) # for testing should initialized to finite values
+    randn!(rng, h0S.θsP) # for testing should initialized to finite values
+    randn!(rng, h2S.θsP) # for testing should initialized to finite values
+    randn!(rng, h2S_point.θsP) # for testing should initialized to finite values
 
 #-------------------------------------------------------------
 @testset "_setU_scaled!" begin
@@ -238,7 +237,7 @@ end
     σt = [0.06, 0.08, 0.01]
     approxS = MeanUniScalingHVIApproximation(σt[1])
     n_MCt = 10_000
-    rnormPt = randn(n_θP, n_MCt)
+    rnormPt = randn(rng, n_θP, n_MCt)
     μζP = similar(rnormPt)
     μζPt = similar(μζP[:,1])
     ζsP_resid = similar(rnormPt)
@@ -326,11 +325,11 @@ end
     #--- MeanHVIApproxMatSpec
     approx2_spec = MeanHVIApproxMatSpec()
     n_MCt = 10_000
-    rnormM1t = randn(n_θM, n_MCt)
+    rnormM1t = randn(rng, n_θM, n_MCt)
     ζsMt = similar(rnormM1t) # space for sampled results
     # prescribe uncertainty and correlation and create corresponding parameters
     logσ_ζMt = zeros(n_θM)
-    μt = randn(n_θM) 
+    μt = randn(rng, n_θM) 
     ϕmt = repeat(μt, 1, n_MCt)
     Σct = PDMats.PDMat([1.0 0.8 0.6; 0.8 1.0 0.8; 0.6 0.8 1.0])
     Ut = cholesky(Σct).U
@@ -366,10 +365,10 @@ end
     σt = [0.06, 0.08, 0.01]
     approxS2_spec = MeanUniScalingHVIApproxSpec()
     n_MCt = 10_000
-    rnormM1t = randn(n_θM, n_MCt)
+    rnormM1t = randn(rng, n_θM, n_MCt)
     ζsMt = similar(rnormM1t) # space for sampled results
     logσ_ζMt = zeros(n_θM)
-    μt = randn(n_θM) 
+    μt = randn(rng, n_θM) 
     scale_fac = 1.2
     ϕm_scaling = logistic(log(scale_fac))
     ϕmt = repeat(vcat(μt, ϕm_scaling), 1, n_MCt)
@@ -432,7 +431,7 @@ end
     h21 = h2.helpers_indiv[1]
     CP.sample_ζsP!(h2.μζP, h2.ζsP_resid, h2.logσ_ζP, approx, rnormPM.P, ϕqPc, cor_ends.P, h2.sample_buffers) 
     ζsP_resid_cov2 = CP.view_rP_linpopcovar(h2.ζsP_resid, pbm_covar_indices2, g2)
-    ϕm = randn(n_M2)
+    ϕm = randn(rng, n_M2)
     inputs = CA.ComponentVector(ϕqIc=ϕqIc, ϕm = ϕm, θsP= θsP1)
     CP.compute_nelboi_z!(h21, CP.NegElbo(), approx, rnormM1, nljoint_args_ind1, inputs.ϕm, inputs.ϕqIc, 
         inputs.θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch, ζsP_resid_cov2)
@@ -505,7 +504,7 @@ end
     coef_logσ_ζMs = zeros(length(ϕqIc.logσ_ζM),2)
     coef_logσ_ζMs[:,1] .= ϕqIc.logσ_ζM
     ϕqIcM = CA.ComponentVector(coef_logσ_ζMs = coef_logσ_ζMs, ρsM=ϕqIc.ρsM)
-    ϕmsM = randn(n_θM) # g here, gives more components Scaling
+    ϕmsM = randn(rng, n_θM) # g here, gives more components Scaling
     @test isfinite(CP.compute_nelboi_z!(hiM1, CP.NegElbo(), approx2, rnormM1, nljoint_args_ind1, 
         ϕmsM, ϕqIcM, θsP1, cor_ends.M, transM, nljoint_args_fix, n_indiv_batch, n_indiv_batch))
     function alloc_compute_nelboi_zM!(hiM1, approx2, rnormM1, nljoint_args_ind1, 
@@ -622,7 +621,7 @@ end
 @testset "pullback_sample_ζsP!" begin
     #     ϕqPc = intϕqP(ϕqP)
     #     rnormP = zero(ζsP)
-    #     randn!(rnormP)  # before input gaussian noise
+    #     randn!(rng, rnormP)  # before input gaussian noise
     #     ζsP .= 0
     #     #logσ_ζP = zero(ϕqPc.logσ_ζP) # cretes a view rather than copy
     #     logσ_ζP = zero(ϕqPc.logσ_ζP)
@@ -635,7 +634,7 @@ end
     #     dlogσ_ζP = zero(logσ_ζP) .+ one(eltype(ζsP))
     #     dϕqc = zero(ϕqPc) 
 
-    #     randn!(dϕqc) # test that is zerod inside pullback
+    #     randn!(rng, dϕqc) # test that is zerod inside pullback
     #     dζsP_ = copy(dζsP)
     #     rnormP_ = copy(rnormP)
     #     logσ_ζP_ = copy(logσ_ζP)
@@ -652,7 +651,7 @@ end
     #     # #@test dϕqc[Val(:logσ_ζP)] ≈ vec(sum(rnormP; dims=2)) # 
     #     dϕqc_comb = copy(dϕqc)
 
-    #     randn!(ζsP)  # test initial not relevant
+    #     randn!(rng, ζsP)  # test initial not relevant
     #     pb_sample_ζsP = CP.primal_pullback_sample_ζsP!(ζsP, logσ_ζP, rnormP, ϕqPc)
     #     @test ζsP == ζsP1 # same forward result
     #     @test rnormP ≈ rnormP_# computed the forward pass

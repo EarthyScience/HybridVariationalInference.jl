@@ -274,16 +274,18 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
         template = eltype(ϕqIc) <: ForwardDiff.Dual ? ϕqIc : θsP
         hi = map_leaves_nt(x -> x isa PAT.DiffCache ? PAT.get_tmp(x, template) : x, hi)
     end
-    ϕm = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, size(hi.ζsM, 1))
+    local n_θM, ϕm_mc, n_MC
+    n_θM, n_MC = size(hi.ζsM)
+    ϕm_mc = expand_ϕm_linpopcovar!(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, n_θM)
     #ζsM, logσ_ζM, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθM::AbstractVector
-    set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm, cor_endsM, hi.sample_buffers)
+    set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm_mc, cor_endsM, hi.sample_buffers)
     exp_ladJacTM = transformζ!(hi.θsM, transM, hi.ζsM)  # return value captures ladJacT
     # using ShareAdd; @usingany UnicodePlots
     # scatterplot(vec(ϕm[1,:]), hi.ζsM[1,:])
     # set_ζsM!(hi.ζsM, hi.logσ_ζM, NegLogDensity(), approx, rnormM, ϕqIc, ϕm, cor_endsM, hi.sample_buffers)
 
-    # first component needs to be the full elbo
-    exp_nL = exp_nLi!(hi.y, θsP, hi.θsM, nljoint_args_indi, nljoint_args_fix, hi)[1]
+    compute_nLi!(hi.nLy, hi.y, θsP, hi.θsM, nljoint_args_indi, nljoint_args_fix, hi);
+    exp_nL = sum(hi.nLy) / n_MC
     # in order to yield similar weights of population and individual parameters
     #   devide the exp_ladJacTM by n_indiv. otherwise
     #      with exp-backtransformation, decreases ζI to decrease exp_ladJacTM 
@@ -376,6 +378,7 @@ function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec,
         θsM = Matrix{TF}(undef, n_θM, n_MC),
         logσ_ζM = Vector{TF}(undef, n_θM),
         y = Matrix{TF}(undef, n_obs, n_MC),
+        nLy = Matrix{TF}(undef, n_obs, n_MC),
         ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
         sum_logσ_ζM = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
@@ -426,6 +429,7 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
         θsM = Matrix{TF}(undef, n_θM, n_MC),
         logσ_ζM = Vector{TF}(undef, n_θM),
         y = Matrix{TF}(undef, n_obs, n_MC),
+        nLy = Matrix{TF}(undef, n_obs, n_MC),
         ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
         sum_logσ_ζM = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
@@ -459,6 +463,7 @@ function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix)
     @assert size(h.logσ_ζP) == (n_θP,)
     @assert size(h.ϕms,1) == n_M
     @assert size(h.ϕms,2) >= n_indiv
+
     #
     @assert length(h.helpers_indiv) >= n_indiv
     hi = h.helpers_indiv[1]
@@ -467,6 +472,7 @@ function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix)
     @assert size(hi.ζsM.du) == (n_θM, n_MC)
     @assert size(hi.θsM.du) == (n_θM, n_MC)
     @assert size(hi.y.du) == (n_obs, n_MC)
+    @assert size(hi.nLy.du) == (n_obs, n_MC)
     @assert size(hi.logσ_ζM.du) == (n_θM,)
     @assert size(hi.ϕm_mc.du) == (n_M, n_MC)
 end
@@ -531,7 +537,8 @@ end
 compute the expected value across MC-samples of the negative log joint density of observations
 and parameters
 """
-function exp_nLi!(
+function compute_nLi!(
+    nLy::AbstractMatrix,
     y_pred::AbstractMatrix, 
     θsP::AbstractMatrix,
     θsM::AbstractMatrix,
@@ -555,25 +562,22 @@ function exp_nLi!(
     #θsPc = CA.ComponentMatrix(θsP, axθP, CA.FlatAxis())
     #θsMc = CA.ComponentMatrix(θsM, axθM, CA.FlatAxis())
     apply_model!(y_pred, f!, θsP, θsM, xP, datarow_valid)
-    nLs = hi.y_buffer
-    fLogLik!(nLs, y_o, y_pred, y_unc, datarow_valid)
-    nL = sum(nLs) / n_MC
-    # nL = (5 * sum(θsP) + 3 * sum(θsM)) / n_MC
-    if !isfinite(nL)
+    fLogLik!(nLy, y_o, y_pred, y_unc, datarow_valid)
+    if !all(isfinite, nLy)
         @info "encountered noninfite logLik during primal computation of indiv $(nljoint_args_indi.i_indiv_train)"
         @show y_pred
         @show y_o
         #Main.@infiltrate_main
         error()
     end
-
-    (; nL,)
+    (; nLy,)
     # loss_comps = neg_elbo_ζtf(
     #     ζsP_cpu[:,1:n_MC], ζsMs_tr_cpu[:,:,1:n_MC], σ, f, py, xP, y_ob, y_unc;
     #     n_MC_cap, transP, transMs, priorsP, priorsM, 
     #     penalty_computer, ϕg, ϕqc, is_omit_priors, zero_prior_logdensity, 
     #     i_indiv_train, intθMs, intθP, ranef, frac_cluster_all)
 end
+
 
 function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     # variant that computes the model jointly across parameter vectors in a broadcast

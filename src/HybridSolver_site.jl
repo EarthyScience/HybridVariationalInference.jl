@@ -413,6 +413,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
     n_obs = size(indiv_args1.y_o, 1)
     n_batchmax = get_hybridproblem_n_batchmax(prob; scenario)
+    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
     #
     par_templates = get_hybridproblem_par_templates(prob; scenario)
     n_θP = length(par_templates.θP)
@@ -450,10 +451,9 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
     # priorsM = Tuple(priors[k] for k in keys(par_templates.θM))
     pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
-    # for sampling do not care about scaling the elbo by n_indiv_train/n_batch
     sample_args = (;
         approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM, n_indiv_train=n_batchmax)
+        transP, transM, n_indiv_train)
     sample_args_test = (;sample_args..., is_testmode = true)
     # convert from DiffCache to normal vector
     h0p = if h0.helpers_indiv[1][1] isa PAT.DiffCache 
@@ -511,7 +511,8 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
         θsP = CA.getaxes(par_templates.θP)[1], 
         ζsM = CA.getaxes(par_templates.θM)[1], 
         θsM = CA.getaxes(par_templates.θM)[1], 
-        y=CA.FlatAxis(),
+        y = CA.FlatAxis(),
+        nLy = CA.FlatAxis(),
         )
     hi_agg_cv = NamedTuple{keys_predict_indiv}(map(enumerate(hi_agg)) do (i, hi_agg_comp)
         ax_var = ax_vars[keys_predict_indiv[i]]
