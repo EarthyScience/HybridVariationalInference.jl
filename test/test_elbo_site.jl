@@ -1374,4 +1374,22 @@ end
         alloc_compute_nelboi_zL(hiL, loss_mode, approxS, rnormPM.M[1], nljoint_args_indL, ϕmL1, 
             ϕqIcL, hL.θsP, cor_ends.M, transM, nljoint_args_fixS, n_indiv_batch, n_indiv_batch, rPL)
     end
+    #
+    # partial batch reusing the gradient helpers of a full batch: must not use stale
+    # per-individual cotangents of residuals of population covariates
+    n_part = n_indiv_batch ÷ 2
+    indiv_args_part = map(x -> x isa AbstractVector ? x[1:n_part] : x[:, 1:n_part], indiv_argsL)
+    _, gradhL = CP.grad_neg_elbo_sites(
+        hL, (;), NegElbo(), ϕL, rnormPM, sample_argsL, indiv_argsL, nljoint_args_fixS; n_MC_val)
+    grad_part, _ = CP.grad_neg_elbo_sites(
+        hL, gradhL, NegElbo(), ϕL, rnormPM, sample_argsL, indiv_args_part, nljoint_args_fixS; n_MC_val)
+    # reference with helpers sized to the partial batch
+    hLp = prepare_elbo_helpers(approxS_spec, ϕgL, ϕqP; n_θP, n_θM, n_indiv_batch = n_part, n_MC, 
+        n_M = n_ML, cor_ends, n_obs)
+    rnormPMp = (; rnormPM.P, M = rnormPM.M[1:n_part])
+    grad_part_ref, _ = CP.grad_neg_elbo_sites(
+        hLp, (;), NegElbo(), ϕL, rnormPMp, sample_argsL, indiv_args_part, nljoint_args_fixS; n_MC_val)
+    for k in keys(ϕL)
+        @test grad_part[k] ≈ grad_part_ref[k]
+    end
 end

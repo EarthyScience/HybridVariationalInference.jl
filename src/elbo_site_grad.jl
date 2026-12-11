@@ -88,6 +88,8 @@ function grad_neg_elbo_sites(
     #
     ∂elbo_∂ϕqm = @view(gradh.∂elbo_∂ϕqm[:,1:n_indiv_batch])
     dϕm_shared = @view(gradh.dϕm_shared[:,1:n_indiv_batch])
+    # nothing without population covariates
+    drPvecs = view_indivs(gradh.drPvecs, n_indiv_batch)
     if length(h.μζP) != 0
         set_ζsP!(h.μζP, h.ζsP_resid, h.logσ_ζP, loss_mode, approx, rnormPM.P, ϕqPc, cor_ends.P, h.sample_buffers) # n_P * n_MC
         h.ζsP .= h.μζP .+ h.ζsP_resid
@@ -115,7 +117,7 @@ function grad_neg_elbo_sites(
     cl = ForwardDiffGradNelboiZCl(
         approx, ϕqIc, dϕm_shared, gradh.hw_channel, cor_ends.M, transM,
         Val(keys(nljoint_args_inds)), nljoint_args_fix, n_indiv_train, loss_mode, n_MC_val,
-        gradh.drPvecs)    
+        drPvecs)    
         # _a1 = Test.@inferred first(zip(h.helpers_indiv, rnormPM.M, zip_eachlastdims(nljoint_args_inds), ϕm_it, 1:n_indiv))
         # Test.@inferred cl(_a1)
     init = (;
@@ -146,7 +148,7 @@ function grad_neg_elbo_sites(
     gradh.pullback_g_apply!(gradh.dϕg, ϕms_buf, ∂elbo_∂ϕqm, ϕg, xM, g, is_testmode)
     # population covariates do not enter g but the per-site computation: 
     # sum their cotangents across sites
-    set_∂elbo_∂ϕm_∂ζPresid!(gradh.∂elbo_∂ϕm_∂ζPresid, gradh.drPvecs, ζsP_resid_cov, pbm_covar_indices)
+    set_∂elbo_∂ϕm_∂ζPresid!(gradh.∂elbo_∂ϕm_∂ζPresid, drPvecs, ζsP_resid_cov, pbm_covar_indices)
     #
     # pullback gradients of ∂elbo_∂θP to ∂elbo_∂θP_∂ζP
     ∂elbo_∂θP_∂ζP = gradh.∂elbo_∂θP_∂ζP
@@ -603,6 +605,11 @@ end
 @inline copyto_rP_vv!(vv::VcatVecViews, ::Nothing) = vv
 @inline copyto_rP_vv!(vv::VcatVecViews, ζsP_resid_cov::AbstractMatrix) = 
     (copyto!(subarray(vv, Val(4)), ζsP_resid_cov); vv)
+
+# view of the first n_indiv_batch columns of a buffer allocated for n_batchmax individuals,
+# so that a smaller partial batch does not use stale columns
+@inline view_indivs(::Nothing, n_indiv_batch) = nothing
+@inline view_indivs(A::AbstractMatrix, n_indiv_batch) = view(A, :, 1:n_indiv_batch)
 
 @inline copyto_drP!(::Nothing, grad_vv, i) = nothing
 @inline copyto_drP!(drPvecs::AbstractMatrix, grad_vv, i) = 
