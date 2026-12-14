@@ -58,20 +58,20 @@ end
     # scenario_local = Val((HVI._val_value(scenario)..., :clustered_sites))
     # par_templates = get_hybridproblem_par_templates(prob; scenario=scenario_local)
     # rng = StableRNG(111) # make sure to be the same as when constructing train_dataloader
-    # (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,
+    # (; xM, θP_true, θIs_true, xP,  y_true,  y_o, y_unc,
     # ) = gen_hybridproblem_synthetic(rng, prob; scenario=scenario_local);
-    # @test eltype(xM) == eltype(θP_true) == eltype(θMs_true) == Float32
+    # @test eltype(xM) == eltype(θP_true) == eltype(θIs_true) == Float32
     # n_sites_cluster, clusters = CP.get_clusters(n_indiv_train; scenario=scenario_local)
-    # θM_cl_center = map(x -> CA.getdata(par_templates.θM) .* x, [0.8, 1.0, 1.2])
-    # #(; transP, transM) = get_hybridproblem_transforms(prob; scenario)
-    # #ζM_cl_center = Ref(inverse(transM)(CA.getdata(par_templates.θM))) .* [0.8, 1.0, 1.2] # cluster centers
+    # θI_cl_center = map(x -> CA.getdata(par_templates.θI) .* x, [0.8, 1.0, 1.2])
+    # #(; transP, transI) = get_hybridproblem_transforms(prob; scenario)
+    # #ζI_cl_center = Ref(inverse(transI)(CA.getdata(par_templates.θI))) .* [0.8, 1.0, 1.2] # cluster centers
     # # i = 1 # i = 2 # i = 3
     # for i in 1:length(n_sites_cluster)
     #     #@show i
     #     local i_sites_i = findall(clusters .== i)
     #     @test all(isapprox.(
-    #         vec(mean(CA.getdata(θMs_true[:,i_sites_i]); dims = 2)), θM_cl_center[i], rtol = 0.05))
-    #     @test all(isapprox.(vec(std(CA.getdata(θMs_true[:,i_sites_i]); dims = 2)) ./ θM_cl_center[i],
+    #         vec(mean(CA.getdata(θIs_true[:,i_sites_i]); dims = 2)), θI_cl_center[i], rtol = 0.05))
+    #     @test all(isapprox.(vec(std(CA.getdata(θIs_true[:,i_sites_i]); dims = 2)) ./ θI_cl_center[i],
     #         0.05, rtol = 0.5))
     # end
     # @test size(xP) == (16, n_indiv_train)
@@ -81,7 +81,7 @@ end
     # gen2 = gen_hybridproblem_synthetic(rng2, prob; scenario=scenario_local)
     # @test gen2.y_o == y_o
     # # @usingany UnicodePlots
-    # # histogram(θMs_true[1,:], nbins = 30)
+    # # histogram(θIs_true[1,:], nbins = 30)
     # # histogram(xM[1,:], nbins = 30)
     # # histogram(y_o[1,:], nbins = 30) 
     # # histogram(y_o[4,:], nbins = 30)   # only vague pattern of clustering in obs
@@ -93,35 +93,35 @@ end
     # and test, if covariates hold enough information to predict the parameters
     g, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
     ϕg = ϕg0
-    transMs = StackedArray(get_hybridproblem_transforms(prob; scenario).transM, n_indiv_train)
-    ζMs_true = inverse(transMs)(θMs_true)
+    transIs = StackedArray(get_hybridproblem_transforms(prob; scenario).transI, n_indiv_train)
+    ζIs_true = inverse(transIs)(θIs_true)
     flossg = (ϕg) -> begin
-        ζMs = g(xM, ϕg) # predict the parameters on unconstrained space
-        # θMs_tr = transMs(ζMs)
-        # loss = sum(abs2, θMs_tr' .- θMs_true)
-        loss = sum(abs2, ζMs .- ζMs_true)
+        ζIs = g(xM, ϕg) # predict the parameters on unconstrained space
+        # θIs_tr = transIs(ζIs)
+        # loss = sum(abs2, θIs_tr' .- θIs_true)
+        loss = sum(abs2, ζIs .- ζIs_true)
         return loss
     end
     optf = Optimization.OptimizationFunction((ϕg, p) -> flossg(ϕg), Optimization.AutoZygote())
     optprob = Optimization.OptimizationProblem(optf, ϕg0)
     tmp = solve(optprob, Adam(0.02), maxiters = 1600)
     ϕg = tmp.u
-    ζMs = g(xM, ϕg) # predict the parameters on unconstrained space
+    ζIs = g(xM, ϕg) # predict the parameters on unconstrained space
     # @usingany UnicodePlots
-    scatterplot(vec(ζMs_true[1,:]), vec(ζMs[1,:]))
-    scatterplot(vec(ζMs_true[2,:]), vec(ζMs[2,:]))
+    scatterplot(vec(ζIs_true[1,:]), vec(ζIs[1,:]))
+    scatterplot(vec(ζIs_true[2,:]), vec(ζIs[2,:]))
     i = 3
     i_sites_i = findall(clusters .== i)
-    scatterplot(vec(ζMs_true[1,i_sites_i]), vec(ζMs[1,i_sites_i]))
-    scatterplot(vec(ζMs_true[2,i_sites_i]), vec(ζMs[2,i_sites_i]))
+    scatterplot(vec(ζIs_true[1,i_sites_i]), vec(ζIs[1,i_sites_i]))
+    scatterplot(vec(ζIs_true[2,i_sites_i]), vec(ζIs[2,i_sites_i]))
     #
-    θMs_tr = transMs(ζMs')
-    scatterplot(vec(θMs_true[1,:]), vec(θMs_tr'[1,:]))
-    scatterplot(vec(θMs_true[2,:]), vec(θMs_tr'[2,:]))
+    θIs_tr = transIs(ζIs')
+    scatterplot(vec(θIs_true[1,:]), vec(θIs_tr'[1,:]))
+    scatterplot(vec(θIs_true[2,:]), vec(θIs_tr'[2,:]))
 end
 
 rng = StableRNG(111) # make sure to be the same as when constructing train_dataloader
-(; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,
+(; xM, θP_true, θIs_true, xP,  y_true,  y_o, y_unc,
 ) = gen_hybridproblem_synthetic(rng, prob; scenario);
 i_sites = 1:n_indiv_train
 fneglogden = get_hybridproblem_neg_logden_obs(prob; scenario)
@@ -133,11 +133,11 @@ fneglogden = get_hybridproblem_neg_logden_obs(prob; scenario)
 end
 
 @testset "gen_hybridproblem_synthetic" begin
-    @test eltype(xM) == eltype(θP_true) == eltype(θMs_true) == Float32
+    @test eltype(xM) == eltype(θP_true) == eltype(θIs_true) == Float32
     @test isapprox(
-        vec(mean(CA.getdata(θMs_true); dims = 2)), CA.getdata(par_templates.θM), rtol = 0.02)
-    @test isapprox(vec(std(CA.getdata(θMs_true); dims = 2)),
-        CA.getdata(par_templates.θM) .* 0.1, rtol = 0.1)
+        vec(mean(CA.getdata(θIs_true); dims = 2)), CA.getdata(par_templates.θI), rtol = 0.02)
+    @test isapprox(vec(std(CA.getdata(θIs_true); dims = 2)),
+        CA.getdata(par_templates.θI) .* 0.1, rtol = 0.1)
     test_data = get_hybridproblem_test_data(prob; scenario)
     n_indiv_test = size(test_data.xP,2)
     @test size(xP) == (16, n_indiv_train + n_indiv_test)
@@ -152,12 +152,12 @@ end
 # tests PBMSiteApplicator, to remove
 # @testset "f_doubleMM_Matrix" begin
 #     is = repeat((1:length(θP_true))', n_indiv_train)
-#     θvec = CA.ComponentVector(P = θP_true, Ms = θMs_true)
+#     θvec = CA.ComponentVector(P = θP_true, Ms = θIs_true)
 #     #xPM = map(xP1s -> repeat(xP1s', n_indiv_train), xP[1])
 #     #xPM = (S1 = CA.getdata(xP[:S1, :])', S2 = CA.getdata(xP[:S2, :])')
 #     xPM = xP
-#     #θ = hcat(θP_true[is], θMs_true')
-#     intθ1 = get_concrete(ComponentArrayInterpreter(vcat(θP_true, θMs_true[:, 1])))
+#     #θ = hcat(θP_true[is], θIs_true')
+#     intθ1 = get_concrete(ComponentArrayInterpreter(vcat(θP_true, θIs_true[:, 1])))
 #     #θpos = get_positions(intθ1)
 #     intθ = get_concrete(ComponentArrayInterpreter((n_indiv_train,), intθ1))
 #     # TODO replace is by ComponentArrayInterpreter
@@ -174,8 +174,8 @@ end
 #     (y, _addq) = @inferred fy(θvec, xPM)
 
 #     f_batch = PBMSiteApplicator(CP.DoubleMM.f_doubleMM; 
-#         θP = θP_true, θM = θMs_true[:,1], θFix=CA.ComponentVector(), xPvec=xP[:,1])
-#     (y_exp, _addq_exp) = f_batch(θP_true, θMs_true', xP)
+#         θP = θP_true, θI = θIs_true[:,1], θFix=CA.ComponentVector(), xPvec=xP[:,1])
+#     (y_exp, _addq_exp) = f_batch(θP_true, θIs_true', xP)
 #     @test y == y_exp
 #     fy(θvec, xPM)
 #     ygrad = DI.gradient(θv -> sum(fy(θv, xPM)[1]), backend, θvec)[1]
@@ -204,14 +204,14 @@ end
     n_MC = 4
     FT = eltype(θP_true)
     θsP = θP_true .* ones(FT, n_MC)'
-    θsM = θMs_true[:,1] .* ones(FT, n_MC)'
-    θvec = CA.ComponentVector(; θsP, θsM)
+    θsI = θIs_true[:,1] .* ones(FT, n_MC)'
+    θvec = CA.ComponentVector(; θsP, θsI)
     θFix = CA.ComponentVector{FT}()
     θsFix = copy(reshape(θFix, :, n_MC))
     θsFix_dc = PAT.DiffCache(θsFix, chunksize)
     xPi = xP[:,i_indiv] #(S1 = CA.getdata(xP[:S1, :])', S2 = CA.getdata(xP[:S2, :])')
-    axθ = (CA.getaxes(θP_true)[1], CA.getaxes(θMs_true)[1], CA.getaxes(θFix)[1])
-    #θ = hcat(θP_true[is], θMs_true')
+    axθ = (CA.getaxes(θP_true)[1], CA.getaxes(θIs_true)[1], CA.getaxes(θFix)[1])
+    #θ = hcat(θP_true[is], θIs_true')
     n_obs = CP.get_n_obs(xPi)
     pred = Matrix{FT}(undef, n_obs, n_MC)
     pred_dc = PAT.DiffCache(pred, chunksize)
@@ -222,7 +222,7 @@ end
         (θvec, xPi, y_oi, y_unci, datarow_validi) -> begin
             θFixm_dual = eltype(θvec) <: ForwardDiff.Dual ? PAT.get_tmp(θsFix_dc, θvec) : θsFix
             pred_dual = eltype(θvec) <: ForwardDiff.Dual ? PAT.get_tmp(pred_dc, θvec) : pred
-            θs = CP.VcatCAs(axθ, CA.getdata(θvec.θsP), CA.getdata(θvec.θsM), CA.getdata(θFixm_dual))    
+            θs = CP.VcatCAs(axθ, CA.getdata(θvec.θsP), CA.getdata(θvec.θsI), CA.getdata(θFixm_dual))    
             CP.DoubleMM.f_doubleMM!(pred_dual, θs, xPi, datarow_validi)
             res = sum((pred_dual .- y_oi)./y_unci) # sum across parameters and MC columns
             res

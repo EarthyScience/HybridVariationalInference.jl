@@ -6,14 +6,14 @@ including reshpaped vies.
 
 ```julia
 # the matracies to vcat
-n_MC = 4; n_θP = 2; n_θM = 3
+n_MC = 4; n_θP = 2; n_θI = 3
 pm = rand(n_θP,n_MC)
-mm = rand(n_θM,n_MC)
+mm = rand(n_θI,n_MC)
 fm = rand(0,n_MC)
 #
 # templates for access into first dimension
 pt = CA.ComponentVector(NamedTuple(Symbol("p"*string(i)) => i for i in 1:n_θP))
-mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θM))
+mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θI))
 ft = CA.ComponentVector{eltype(pt)}()
 #
 # the Vcat object

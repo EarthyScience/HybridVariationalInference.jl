@@ -21,7 +21,7 @@ import CommonSolve: solve
 function test_no_globals(scenario::Val{scen})  where scen
     scenario = Val((scen..., :no_globals))
     prob = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
-    θP0, θM0 = get_hybridproblem_par_templates(prob)
+    θP0, θI0 = get_hybridproblem_par_templates(prob)
     #ranef_spec = get_hybridproblem_ranef(prob; scenario)     
     @test isempty(θP0)
     solver_point = HybridPointSolver(; alg=Adam(0.02))
@@ -35,7 +35,7 @@ function test_no_globals(scenario::Val{scen})  where scen
         scenario,
     );
     @test all(isfinite, ϕ)
-    (;y_pred, θMs_tr, θP) = predict_point_hvi(rng, probo; scenario);
+    (;y_pred, θIs_tr, θP) = predict_point_hvi(rng, probo; scenario);
     _,_,y_obs,_ = get_hybridproblem_train_dataloader(prob; scenario).data
     @test size(y_pred) == size(y_obs)
     y_predc = cdev(y_pred)
@@ -54,7 +54,7 @@ function test_no_globals(scenario::Val{scen})  where scen
         );    
         @test all(isfinite, CP.get_hybridproblem_θP(probo))
         n_sample_pred = 12
-        (; y, θsP, θsMs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred);
+        (; y, θsP, θsIs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred);
         @test size(y) == (size(y_pred)..., n_sample_pred)
         yc = cdev(y)
         _ = map(eachslice(yc; dims = 3)) do ycs

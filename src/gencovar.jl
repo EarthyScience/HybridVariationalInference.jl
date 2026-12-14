@@ -3,44 +3,44 @@ Generate correlated covariates and synthetic true parameters that
 are a linear combination of the uncorrelated underlying principal 
 factors and their binary combinations.
 
-In addition provide the true outputs ζMs_true = f_true(x_o)
+In addition provide the true outputs ζIs_true = f_true(x_o)
 """
 function gen_cov_pred(rng::AbstractRNG, T::DataType,
-    n_covar_pc, n_covar, n_site, ζM;
+    n_covar_pc, n_covar, n_site, ζI;
     scenario::Val{scen}, rhodec=8, is_using_dropout=false
     ) where scen
-    n_ζM = length(ζM)
+    n_ζI = length(ζI)
     n_sites_cluster, clusters = get_clusters(n_site; scenario)
     if any((:clustered_sites,:clustered_sites2) .∈ Ref(scen))
         # assuming all parameters log-transformed
         # generate clusters of similar parameters and then back-compute the covariates
-        ζM_cl_center = map(x -> ζM .+ x, log.(T[0.8, 1.0, 1.2])) # cluster centers
+        ζI_cl_center = map(x -> ζI .+ x, log.(T[0.8, 1.0, 1.2])) # cluster centers
         # standard deviation of samples within cluster, 5% at original scale
-        σ = sqrt(log(T(1)+abs2(T(0.05))))  #ζM .* 0.02
-        corrM = Matrix(T(1)*I, n_ζM, n_ζM)
+        σ = sqrt(log(T(1)+abs2(T(0.05))))  #ζI .* 0.02
+        corrM = Matrix(T(1)*I, n_ζI, n_ζI)
         corrM[1:(end-1), 2:end] .= corrM[2:end, 1:(end-1)] .= T(0.7)   # correlated PBM parameters
         # https://math.stackexchange.com/questions/3472602/how-to-create-covariance-matrix-when-correlation-matrix-and-stddevs-are-is-given
         Sigma = PDMat(σ * σ' .* corrM) 
         dist = MultivariateNormal(Sigma) # problems with Zygote
         #Udist = cholesky(Sigma)
         #tmp = rand(rng, dist, 40)
-        #Udist.L * randn(n_ζM, 40)
+        #Udist.L * randn(n_ζI, 40)
         # draw n_sites_cluster samples around those centers, with some noise
-        #Ainv = rand(rng, T, n_covar, n_ζM + sumn(n_ζM-1)) # original + combinations of 2 parameters
-        #Ainv = rand(rng, T, n_covar, 1 + sumn(n_ζM-1)) # first original + combinations of 2 parameters
+        #Ainv = rand(rng, T, n_covar, n_ζI + sumn(n_ζI-1)) # original + combinations of 2 parameters
+        #Ainv = rand(rng, T, n_covar, 1 + sumn(n_ζI-1)) # first original + combinations of 2 parameters
         hcat_ntuples = (t1, t2) -> Tuple(hcat(t1[i], t2[i]) for i in 1:length(t1))
         #i = 1
-        xM, ζMs_true = mapreduce(hcat_ntuples, axes(n_sites_cluster,1)) do i
+        xM, ζIs_true = mapreduce(hcat_ntuples, axes(n_sites_cluster,1)) do i
             n_site_cl = n_sites_cluster[i]
-            ζMs_true_cl = ζM_cl_center[i] .+ rand(rng, dist, n_site_cl)
-            #ζMs_true_cl = ζM_cl_center[i] .+ Udist.L * randn(rng, n_ζM, n_site_cl) #rand(rng, dist, n_site_cl)
+            ζIs_true_cl = ζI_cl_center[i] .+ rand(rng, dist, n_site_cl)
+            #ζIs_true_cl = ζI_cl_center[i] .+ Udist.L * randn(rng, n_ζI, n_site_cl) #rand(rng, dist, n_site_cl)
             # generate a matrix that contains each combination of the scalar product of rows 
-            ζMs_prod = reduce(vcat, transpose.(map(Combinatorics.combinations(1:n_ζM, 2)) do comb
-                ζMs_true_cl[comb[1], :] .* ζMs_true_cl[comb[2], :]
+            ζIs_prod = reduce(vcat, transpose.(map(Combinatorics.combinations(1:n_ζI, 2)) do comb
+                ζIs_true_cl[comb[1], :] .* ζIs_true_cl[comb[2], :]
             end))
-            #xM_true = Ainv * vcat(ζMs_true_cl, ζMs_prod) 
-            #xM_true = Ainv * vcat(ζMs_true_cl[1:1,:], ζMs_prod) # only provide the first parameter           
-            xM_true = vcat(ζMs_true_cl[1:1,:], ζMs_prod) # only provide the first parameter           
+            #xM_true = Ainv * vcat(ζIs_true_cl, ζIs_prod) 
+            #xM_true = Ainv * vcat(ζIs_true_cl[1:1,:], ζIs_prod) # only provide the first parameter           
+            xM_true = vcat(ζIs_true_cl[1:1,:], ζIs_prod) # only provide the first parameter           
             # need to add noise inputs to match covariate number
             xM_noise = rand(rng, T, n_covar - size(xM_true, 1), n_site_cl)           
             if :exactML ∈ scen
@@ -65,7 +65,7 @@ function gen_cov_pred(rng::AbstractRNG, T::DataType,
             # cor(xM_resid_true[1, :], xM_resid_true[2, :]),  cor(xM_resid_true[1, :], xM_resid_true[3, :]) , cor(xM_resid_true[1, :], xM_resid_true[4, :]) 
             # cor(xM_resid_cor[1, :], xM_resid_cor[2, :]),  cor(xM_resid_cor[1, :], xM_resid_cor[3, :]) , cor(xM_resid_cor[1, :], xM_resid_cor[4, :]) , cor(xM_resid_cor[1, :], xM_resid_cor[5, :]) 
             # hcat_ntuples(t1,t2)
-            xM, ζMs_true_cl
+            xM, ζIs_true_cl
         end
     else
         x_pc = rand(rng, T, n_covar_pc, n_site)
@@ -78,14 +78,14 @@ function gen_cov_pred(rng::AbstractRNG, T::DataType,
             x_pc[comb[1], :] .* x_pc[comb[2], :]
         end))
         x_pc_all = vcat(x_pc, x_pc_comb)
-        A = rand(rng, T, n_ζM, size(x_pc_all, 1))
+        A = rand(rng, T, n_ζI, size(x_pc_all, 1))
         f_true = (x) -> A * x
-        ζMs_true0 = f_true(x_pc_all)
+        ζIs_true0 = f_true(x_pc_all)
         # center around mean with 10% relative error at original scale
-        σ = sqrt(log(T(1)+abs2(T(0.1))))  #ζM .* 0.1
-        ζMs_true = scale_centered_at(ζMs_true0, ζM, fill(σ, size(ζMs_true0,1)))   
+        σ = sqrt(log(T(1)+abs2(T(0.1))))  #ζI .* 0.1
+        ζIs_true = scale_centered_at(ζIs_true0, ζI, fill(σ, size(ζIs_true0,1)))   
     end     
-    return (; xM, ζMs_true, clusters)
+    return (; xM, ζIs_true, clusters)
 end
 
 function get_clusters(n_site; scenario::Val{scen}) where scen

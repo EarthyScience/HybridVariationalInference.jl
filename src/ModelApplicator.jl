@@ -79,13 +79,13 @@ function construct_3layer_MLApplicator end
 function get_numberof_inputs_outputs(prob; scenario)
     n_covar = get_hybridproblem_n_covar(prob; scenario)
     n_pbm_covars = length(get_hybridproblem_pbmpar_covars(prob; scenario))
-    (;θM) = get_hybridproblem_par_templates(prob; scenario)
-    #n_out = length(θM)
+    (;θI) = get_hybridproblem_par_templates(prob; scenario)
+    #n_out = length(θI)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
     # population-parameter covariates are not inputs, but g predicts the coefficients
     # of a linear dependence of the locations on them, see LinearPopCovarApplicator
     n_input = n_covar
-    n_output = get_numberof_MLinputs(approx_spec, θM) + length(θM) * n_pbm_covars
+    n_output = get_numberof_MLinputs(approx_spec, θI) + length(θI) * n_pbm_covars
     (;n_input, n_output)
 end
 
@@ -141,7 +141,7 @@ end
 
 """
     NormalScalingModelApplicator(app, μ, σ; range_scaled=1:0)
-    NormalScalingModelApplicator(app, priors, transM)
+    NormalScalingModelApplicator(app, priors, transI)
 
 Wrapper around AbstractModelApplicator that transforms each output 
 (assumed in [0..1], such as output of logistic activation function)
@@ -349,15 +349,15 @@ end
 
 
 """
-    LinearPopCovarApplicator(app, n_θM, n_covP; b_width = 1)
+    LinearPopCovarApplicator(app, n_θI, n_covP; b_width = 1)
 
 Wrapper around an AbstractModelApplicator, `app`, that predicts from the site 
 covariates, xM, only. Its outputs are the usual ML-model outputs, g₀(xM), of length n_M, 
-followed by the n_θM x n_covP (column-major) coefficients, B(xM), of a linear 
+followed by the n_θI x n_covP (column-major) coefficients, B(xM), of a linear 
 dependence of the locations on the residuals, r = ζP - μζP, of the population-parameter
 covariates:
 
-    μζM(xM, r) = g₀(xM)[1:n_θM] + B(xM) r 
+    μζI(xM, r) = g₀(xM)[1:n_θI] + B(xM) r 
 
 Because E[r] = 0, the mean of the locations across samples of r equals the 
 point prediction, g₀(xM), at r = 0. The location expansion across MC samples 
@@ -368,7 +368,7 @@ and are mapped to `b_width * (2y - 1)`, i.e. B within (-b_width, b_width).
 """
 struct LinearPopCovarApplicator{A,FT,NCOVP} <: AbstractModelApplicator
     app::A
-    n_θM::Int
+    n_θI::Int
     # number of population covariates as a value type, so that the sizes of 
     # their reduced cotangents are known at compile time
     n_covP_val::Val{NCOVP} 
@@ -376,9 +376,9 @@ struct LinearPopCovarApplicator{A,FT,NCOVP} <: AbstractModelApplicator
 end
 @functor LinearPopCovarApplicator (app,)
 
-function LinearPopCovarApplicator(app::AbstractModelApplicator, n_θM::Integer, 
+function LinearPopCovarApplicator(app::AbstractModelApplicator, n_θI::Integer, 
     n_covP::Integer; b_width = 1.0f0)
-    LinearPopCovarApplicator(app, Int(n_θM), Val(Int(n_covP)), b_width)
+    LinearPopCovarApplicator(app, Int(n_θI), Val(Int(n_covP)), b_width)
 end
 
 """
@@ -389,7 +389,7 @@ covariates. Zero, except for [`LinearPopCovarApplicator`](@ref).
 """
 n_outputs_linpopcovar(::AbstractModelApplicator) = 0
 n_outputs_linpopcovar(app::LinearPopCovarApplicator{A,FT,NCOVP}) where {A,FT,NCOVP} = 
-    app.n_θM * NCOVP
+    app.n_θI * NCOVP
 
 """
     n_covP_val(g::AbstractModelApplicator)

@@ -43,7 +43,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:uniscaling,:omit_r0,))  #
 function create_problem(; scenario, shuffle=true)
     rng = StableRNG(115) # fix so that returns the same data for a given scenario
     prob0_ = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
-    (; xM, θP_true, θMs_true, xP,  y_true, y_o, y_unc
+    (; xM, θP_true, θIs_true, xP,  y_true, y_o, y_unc
     ) = gen_hybridproblem_synthetic(rng, DoubleMM.DoubleMMCase(); scenario);
     n_indiv = size(xM, 2)
     n_site_test = n_indiv ÷ 10    
@@ -80,20 +80,20 @@ function create_problem(; scenario, shuffle=true)
     # assign the train_loader, otherwise it each time creates another version of synthetic data
     prob0 = HybridProblem(prob0_; train_dataloader, test_data, n_indiv_train = n_indiv_train)
     @assert get_hybridproblem_test_data(prob0) == test_data
-    # alldata and all_θMs_true may encompass more than iall_indiv_train, iall_indiv_test with fewsites
-    θMs_true_orig = copy(θMs_true)  # original order
+    # alldata and all_θIs_true may encompass more than iall_indiv_train, iall_indiv_test with fewsites
+    θIs_true_orig = copy(θIs_true)  # original order
     y_true_orig = copy(y_true)
-    θMs_true_train = θMs_true[:,iall_indiv_train]
-    θMs_true_test = θMs_true[:,iall_indiv_test]
+    θIs_true_train = θIs_true[:,iall_indiv_train]
+    θIs_true_test = θIs_true[:,iall_indiv_test]
     y_true_train = y_true[:,iall_indiv_train]
     y_true_test = y_true[:,iall_indiv_test]
-    (;prob = prob0, train_data, test_data, θP_true, θMs_true_train, θMs_true_test, θMs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o)
+    (;prob = prob0, train_data, test_data, θP_true, θIs_true_train, θIs_true_test, θIs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o)
 end 
 # make sure to use the same data
-(;prob, train_data, test_data, θP_true, θMs_true_train, θMs_true_test, θMs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o) = create_problem(; scenario);
+(;prob, train_data, test_data, θP_true, θIs_true_train, θIs_true_test, θIs_true_orig, y_true_train, y_true_test, y_true_orig, σ_o) = create_problem(; scenario);
 tmp = create_problem(; scenario = Val((HVI._val_value(scenario)..., :all_sites)));
 @assert tmp.train_data == train_data
-@assert tmp.θMs_true_train == θMs_true_train
+@assert tmp.θIs_true_train == θIs_true_train
 
     #tmp = HVI.get_hybridproblem_ϕq(prob; scenario)
     #prob.covar
@@ -121,12 +121,12 @@ function fit_pointwise(rng::AbstractRNG, prob::AbstractHybridProblem;
     hp, hi_agg = HVI.predict_point(prob, res_point.ϕc, train_data; scenario)
     hp, hi_agg = HVI.predict_point(prob, res_point.ϕc; scenario)
     y_pred = hi_agg.y
-    θMs = hi_agg.θsM
+    θIs = hi_agg.θsI
     # @descend_code_warntype gf(probo; scenario)
     #@usingany UnicodePlots
-    plt = scatterplot(θMs_true_train[1,:], θMs[1,:]);
+    plt = scatterplot(θIs_true_train[1,:], θIs[1,:]);
     lineplot!(plt, 0, 1)
-    scatterplot(θMs_true_train[2,:], θMs[2,:])
+    scatterplot(θIs_true_train[2,:], θIs[2,:])
     hp.θsP
     #scatterplot(vec(y_true), vec(y_o))
     i_obs = 5
@@ -168,16 +168,16 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         n_sample_pred = 60
         hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob, res_elbo.ϕc; scenario, n_sample_pred);
         hp_stat.θsP[1,:]  
-        hi_agg_stat.θsM[1,:,1]
+        hi_agg_stat.θsI[1,:,1]
         hp = map(x -> x[:,Val(:mean)], hp_stat)
         hi_agg = map(x -> x[:,Val(:mean),:], hi_agg_stat)
         @test hp.θsP ≈ θP_true atol=0.2
-        @test mean(abs.(hi_agg.θsM .- θMs_true_train)) < 0.05
+        @test mean(abs.(hi_agg.θsI .- θIs_true_train)) < 0.05
         hi_std = map(x -> x[:,Val(:std),:], hi_agg_stat)
-        hi_std.θsM[:,1]  # indiv_1
-        hi_std.θsM[:,2]  # indiv_2  same magnitude
-        hi_agg.θsM[:,1]  
-        hi_agg.θsM[:,2]  
+        hi_std.θsI[:,1]  # indiv_1
+        hi_std.θsI[:,2]  # indiv_2  same magnitude
+        hi_agg.θsI[:,1]  
+        hi_agg.θsI[:,2]  
     end
 
     () -> begin
@@ -221,9 +221,9 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         prob2o_indep = tmp["prob2o"]
         # test predicting correct obs-uncertainty of predictive posterior
         n_sample_pred = 400
-        (; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o_indep; scenario = scenario_indep, n_sample_pred);
-        (y2_indep, θsP2_indep, θsMs2_tr_indep) = (y, θsP, θsMs_tr);
-        #θsMs2_tr_indep .- θsMs2_tr
+        (; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o_indep; scenario = scenario_indep, n_sample_pred);
+        (y2_indep, θsP2_indep, θsIs2_tr_indep) = (y, θsP, θsIs_tr);
+        #θsIs2_tr_indep .- θsIs2_tr
         #(θ2_indep, y2_indep) = (θ2, y2)  # workaround to use covarK2 when loading failed
         #
         scenario_neglect_cor = Val((HVI._val_value(scenario)..., :neglect_cor))
@@ -233,8 +233,8 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         prob2o_neglect_cor = tmp["prob2o"]
         # test predicting correct obs-uncertainty of predictive posterior
         n_sample_pred = 400
-        (; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o_neglect_cor; scenario = scenario_neglect_cor, n_sample_pred);
-        (y2_neglect_cor, θsP2_neglect_cor, θsMs2_tr_neglect_cor) = (y, θsP, θsMs_tr);
+        (; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o_neglect_cor; scenario = scenario_neglect_cor, n_sample_pred);
+        (y2_neglect_cor, θsP2_neglect_cor, θsIs2_tr_neglect_cor) = (y, θsP, θsIs_tr);
         #
         scenario_K1global = Val((HVI._val_value(scenario)..., :K1global))
         fname_probos_K1global = "intermediate/probos800_$(last(HVI._val_value(scenario_K1global))).jld2"
@@ -243,8 +243,8 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         prob2o_K1global = tmp["prob2o"]
         # test predicting correct obs-uncertainty of predictive posterior
         n_sample_pred = 400
-        (; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o_K1global; scenario = scenario_K1global, n_sample_pred);
-        (y2_K1global, θsP2_K1global, θsMs2_tr_K1global) = (y, θsP, θsMs_tr);
+        (; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o_K1global; scenario = scenario_K1global, n_sample_pred);
+        (y2_K1global, θsP2_K1global, θsIs2_tr_K1global) = (y, θsP, θsIs_tr);
     end
 
     () -> begin # optimize using LUX
@@ -254,7 +254,7 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
             Lux.Dense(n_covar => n_covar * 4, tanh),
             Lux.Dense(n_covar * 4 => n_covar * 4, logistic),
             # dense layer without bias that maps to n outputs and `identity` activation
-            Lux.Dense(n_covar * 4 => n_θM, identity, use_bias = false)
+            Lux.Dense(n_covar * 4 => n_θI, identity, use_bias = false)
         )
         ps, st = Lux.setup(Random.default_rng(), g_lux)
         ps_ca = CA.ComponentArray(ps) |> gpu
@@ -274,7 +274,7 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         exp.(res_point.ϕc.ϕqP.μζP)    
 
         exp.(res_elbo.ϕc.ϕqP.logσ_ζP)
-        exp.(res_elbo.ϕc.ϕqI.coef_logσ_ζMs[:,1])
+        exp.(res_elbo.ϕc.ϕqI.coef_logσ_ζIs[:,1])
 
         # test predicting correct obs-uncertainty of predictive posterior
         n_sample_pred = 400
@@ -284,14 +284,14 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
             );
         y = y2 = hi_agg_samp.y
         θsP = θsP2 = hp_samp.θsP
-        θsMs = θsMs2 = hi_agg_samp.θsM
-        θsMs12 = hi_agg_samp.θsM[1:2,:,:]
+        θsIs = θsIs2 = hi_agg_samp.θsI
+        θsIs12 = hi_agg_samp.θsI[1:2,:,:]
         nt12 = (;
             θP1 = θsP[1,:],
-            θsM11 = θsMs[1,:,1],
-            θsM21 = θsMs[2,:,1],
-            θsM12 = θsMs[1,:,2],
-            θsM22 = θsMs[2,:,2],
+            θsI11 = θsIs[1,:,1],
+            θsI21 = θsIs[2,:,1],
+            θsI12 = θsIs[1,:,2],
+            θsI22 = θsIs[2,:,2],
         )
         # using PairPlots
         # using CairoMakie
@@ -299,7 +299,7 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         save("../tmp/test.png", fig)
 
         size(y) # n_obs x  n_sample_pred x n_site,
-        size(θsMs)  # n_θM x n_sample x n_site 
+        size(θsIs)  # n_θI x n_sample x n_site 
         σ_o_post = dropdims(std(CA.getdata(y); dims = 2), dims = 2);
         σ_o = exp.(y_unc[:, 1] / 2)
 
@@ -314,22 +314,22 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         lineplot!(plt, 0, 2)
         mean(mean_y_pred - y_true) # still ok
 
-        mean_θMs = CA.ComponentArray(mean(CA.getdata(θsMs); dims = 2)[:,1,:], CA.getaxes(θMs_true))
-        plt = scatterplot(θMs_true_train[1,:], mean_θMs[1,:]);
+        mean_θIs = CA.ComponentArray(mean(CA.getdata(θsIs); dims = 2)[:,1,:], CA.getaxes(θIs_true))
+        plt = scatterplot(θIs_true_train[1,:], mean_θIs[1,:]);
         lineplot!(plt, 0, 1)
-        plt = scatterplot(θMs_true_train[2,:], mean_θMs[2,:])
+        plt = scatterplot(θIs_true_train[2,:], mean_θIs[2,:])
         histogram(θsP)
     end
-    #scatter(fig[1,1], CA.getdata(θMs_true_train[1, :]), CA.getdata(mean_θ.Ms[1, :])); ablines!(fig[1,1], 0, 1)
+    #scatter(fig[1,1], CA.getdata(θIs_true_train[1, :]), CA.getdata(mean_θ.Ms[1, :])); ablines!(fig[1,1], 0, 1)
     #@usingany AlgebraOfGraphices
     #fig = Figure()
-    #draw!(fig, data(DataFrame(x=CA.getdata(θMs_true_train[1, :]), y = CA.getdata(mean_θ.Ms[1, :]))) * mapping(:x, :y) * visual(Scatter))
+    #draw!(fig, data(DataFrame(x=CA.getdata(θIs_true_train[1, :]), y = CA.getdata(mean_θ.Ms[1, :]))) * mapping(:x, :y) * visual(Scatter))
     #lineplot!(plt, 0, 1)
-    #plt = scatterplot(θMs_true_train[1, :], mean_θ.Ms[1, :] - θMs_true_train[1, :])
-    #plt = scatterplot(θMs_true_train[2, :], mean_θ.Ms[2, :] - θMs_true_train[2, :])
-    #plt = scatterplot(mean_θ.Ms[2, :] - θMs_true_train[2, :], mean_θ.Ms[1, :] - θMs_true_train[1, :])
+    #plt = scatterplot(θIs_true_train[1, :], mean_θ.Ms[1, :] - θIs_true_train[1, :])
+    #plt = scatterplot(θIs_true_train[2, :], mean_θ.Ms[2, :] - θIs_true_train[2, :])
+    #plt = scatterplot(mean_θ.Ms[2, :] - θIs_true_train[2, :], mean_θ.Ms[1, :] - θIs_true_train[1, :])
     # mode_θ = map(mode, eachrow(θ))
-    # plt = scatterplot(θMs_true_train[1, :], mode_θ.Ms[1, :]); lineplot!(plt, 0, 1)
+    # plt = scatterplot(θIs_true_train[1, :], mode_θ.Ms[1, :]); lineplot!(plt, 0, 1)
 
     () -> begin # compare elbo components for mean-constrained unconstrained
         # solver_MC = HybridPosteriorSolver(; alg = Adam(0.01), n_batch = 30, n_MC = 300)
@@ -372,19 +372,19 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
     () -> begin # look at distribution of parameters, predictions, and likelihood and elob at one site
         # compare prob1o (with constraining theta to be near original mean) to unconstrained HVI
         function predict_site(probo, i_site)
-            (; y, θsP, θsMs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred)
+            (; y, θsP, θsIs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred)
             y_site = y[:, i_site, :]
-            θMs_i = CA.ComponentArray(θsMs_tr[i_site,:,:], (CA.getaxes(θMs_true_train)[1], CA.FlatAxis()))
-            r1s = θMs_i[:r1,:]
-            # K1s = map(x -> x[2], θMs_i)
+            θIs_i = CA.ComponentArray(θsIs_tr[i_site,:,:], (CA.getaxes(θIs_true_train)[1], CA.FlatAxis()))
+            r1s = θIs_i[:r1,:]
+            # K1s = map(x -> x[2], θIs_i)
             # invt = map(Bijectors.inverse, get_hybridproblem_transforms(probo; scenario))
             # θPs = θ[:P,:]
             # ζPs = invt.transP.(θPs)
-            # ζMs = invt.transM.(θMs_i)
+            # ζIs = invt.transI.(θIs_i)
             # pbm_spec = get_hybridproblem_PBModelSpec(probo; scenario)
             # _f = TODO
-            # y_site = map(eachcol(θPs), θMs_i) do θP, θM
-            #       y = _f(θP, reshape(θM, (length(θM), 1)), xP[[i_site]])
+            # y_site = map(eachcol(θPs), θIs_i) do θP, θI
+            #       y = _f(θP, reshape(θI, (length(θI), 1)), xP[[i_site]])
             #     y[:,1]
             # end |> stack
             nLs = get_hybridproblem_neg_logden_obs(
@@ -407,7 +407,7 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         df = DataFrame(r1 = vcat(r1s, r1sc),
             scenario = vcat(fill.(["unconstrained", "meanθ"], n_sample_pred)...))
         plt = data(df) * mapping(:r1, color = :scenario => "Scenario") * aog.density()
-        plth = mapping([θMs_true_train[:r1, 1]]) * visual(VLines; linestyle = :dash)
+        plth = mapping([θIs_true_train[:r1, 1]]) * visual(VLines; linestyle = :dash)
         fig = Figure(; size = (640, 480))
         fig = Figure(; size = (320, 240))
         gp = fig[1, 1]
@@ -448,8 +448,8 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         save("tmp.svg", fig)
     end
 
-    () -> begin # look at θP, θM1 of first site
-        θPM = vcat(θP_true, θMs_true_train[:, 1])
+    () -> begin # look at θP, θI1 of first site
+        θPM = vcat(θP_true, θIs_true_train[:, 1])
         intm = ComponentArrayInterpreter(θPM, (n_sample_pred,))
         θ1c = intm(θ[1:length(θPM), :])
         θPM
@@ -459,7 +459,7 @@ function interactive_elbo(rng::AbstractRNG, prob::AbstractHybridProblem;
         histogram((θ1c[:K1, :]))
         # overestimates r1 and underestimates K1
         # all parameters estimated to high (true not in cf bounds)
-        scatterplot(θ1c[:r1, :], θ1c[:K1, :])  # r1 and K1 strongly correlated (from θM)
+        scatterplot(θ1c[:r1, :], θ1c[:K1, :])  # r1 and K1 strongly correlated (from θI)
         scatterplot(θ1c[:r0, :], θ1c[:K2, :])  # r0 and K also correlated (from θP)
         scatterplot(θ1c[:r0, :], θ1c[:K1, :])  # no correlation (modeled independent)
     end
@@ -485,29 +485,29 @@ macro vn(args...)
 end
 include("scratch_include.jl")
 
-(; θM, θP) = get_hybridproblem_par_templates(prob; scenario)
-n_θP, n_θM  = length.((θP, θM))
+(; θI, θP) = get_hybridproblem_par_templates(prob; scenario)
+n_θP, n_θI  = length.((θP, θI))
 
 # invert for the training and test set together
 is_invert_train_only = false
 #is_invert_train_only = true
 if is_invert_train_only 
     all_data = train_data
-    θMs_true = θMs_true_train
+    θIs_true = θIs_true_train
 else
     # concatenate all components of test and train data preserving x-ComponentAxis
     cat_comp(x::CA.ComponentMatrix, y::CA.ComponentMatrix) = HVI.hcat_cm(x,y)
     cat_comp(x, y) = cat(x, y; dims = ndims(x))
     all_data = NamedTuple{keys(train_data)}(map(cat_comp, train_data, test_data))
-    θMs_true = CA.ComponentArray(
-        hcat(CA.getdata(θMs_true_train), CA.getdata(θMs_true_test)), CA.getaxes(θMs_true_train))
+    θIs_true = CA.ComponentArray(
+        hcat(CA.getdata(θIs_true_train), CA.getdata(θIs_true_test)), CA.getaxes(θIs_true_train))
 end
-n_indiv = size(θMs_true,2)
+n_indiv = size(θIs_true,2)
 n_indiv_all = size(all_data.xM,2)
 n_obs, n_indiv_all = size(all_data.y_o)
 n_indiv_train = size(train_data.y_o,2)
 n_indiv_test = size(test_data[1],2)
-# UnicodePlots.scatterplot(θMs_true_train[1,:], θMs_true[1,1:n_indiv_train])
+# UnicodePlots.scatterplot(θIs_true_train[1,:], θIs_true[1,1:n_indiv_train])
 
 # construct a prior on log scale that ranges roughly across 1e.3 to 10
 # Turing does not work well with Float32, switch all to Float64
@@ -520,8 +520,8 @@ init_res = fit_mean_relerror(LogNormal, 1.0, 0.01)
 #prior_res = fit_mean_relerror(LogNormal, 1.0, 0.1)
 prior_res = Uniform(0.6, 1.4)
 prior_resP = filldist(prior_res, n_θP)
-prior_resMs = filldist(prior_res, n_θM, n_indiv)
-prior_resM = filldist(prior_res, n_θM)
+prior_resMs = filldist(prior_res, n_θI, n_indiv)
+prior_resM = filldist(prior_res, n_θI)
 rand(prior_resP)
 rand(prior_resMs)
 #@assert eltype(rand(prior_ζn(3))) == Float32
@@ -529,37 +529,37 @@ rand(prior_resMs)
 
 #i = 1
 # uniform prior on log-scale causes problems, try using a very broad Normal
-function setup_priors(θMs_true)
+function setup_priors(θIs_true)
     local n_indiv
-    n_indiv = size(θMs_true,2)
+    n_indiv = size(θIs_true,2)
     prior_ζP = product_distribution(
         #map(i -> fit_mean_relerror(LogNormal, θP_true[i], 0.5), 1:n_θP) 
         map(i -> Normal(log(θP_true[i]), 5.0), 1:n_θP) 
     )
-    prior_ζMs = product_distribution(
-        #[fit_mean_relerror(LogNormal, θMs_true[i,indiv], 0.5) for i in 1:n_θM, indiv in 1:n_indiv]
-        [Normal(log(θMs_true[i,indiv]), 5.0) for i in 1:n_θM, indiv in 1:n_indiv]
+    prior_ζIs = product_distribution(
+        #[fit_mean_relerror(LogNormal, θIs_true[i,indiv], 0.5) for i in 1:n_θI, indiv in 1:n_indiv]
+        [Normal(log(θIs_true[i,indiv]), 5.0) for i in 1:n_θI, indiv in 1:n_indiv]
     )
     prior_θP = product_distribution(
         #map(i -> fit_mean_relerror(LogNormal, θP_true[i], 0.5), 1:n_θP) 
         map(i -> Normal(θP_true[i], 20.0), 1:n_θP) 
     )
-    prior_θMs = product_distribution(
-        #[fit_mean_relerror(LogNormal, θMs_true[i,indiv], 0.5) for i in 1:n_θM, indiv in 1:n_indiv]
-        [Normal(θMs_true[i,indiv], 20.0) for i in 1:n_θM, indiv in 1:n_indiv]
+    prior_θIs = product_distribution(
+        #[fit_mean_relerror(LogNormal, θIs_true[i,indiv], 0.5) for i in 1:n_θI, indiv in 1:n_indiv]
+        [Normal(θIs_true[i,indiv], 20.0) for i in 1:n_θI, indiv in 1:n_indiv]
     )
 
     init_θP = product_distribution(
         map(i -> fit_mean_relerror(LogNormal, θP_true[i], 0.01), 1:n_θP)
     )
-    init_θMs = product_distribution(
-        [fit_mean_relerror(LogNormal, θMs_true[i,indiv], 0.01) for i in 1:n_θM, indiv in 1:n_indiv]
+    init_θIs = product_distribution(
+        [fit_mean_relerror(LogNormal, θIs_true[i,indiv], 0.01) for i in 1:n_θI, indiv in 1:n_indiv]
     )
-    log.(rand(init_θMs))
-    rand(prior_ζMs)
-    (;prior_ζP, prior_ζMs, prior_θP, prior_θMs, init_θP, init_θMs)
+    log.(rand(init_θIs))
+    rand(prior_ζIs)
+    (;prior_ζP, prior_ζIs, prior_θP, prior_θIs, init_θP, init_θIs)
 end
-(;prior_ζP, prior_ζMs, prior_θP, prior_θMs, init_θP, init_θMs) = setup_priors(θMs_true)
+(;prior_ζP, prior_ζIs, prior_θP, prior_θIs, init_θP, init_θIs) = setup_priors(θIs_true)
 
 pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
 import ForwardDiff
@@ -567,8 +567,8 @@ import ForwardDiff
 f = get_PBModelApplicator(pbm_spec, zeros(0), Val(1), ForwardDiff.Chunk(12)) # single prediction
 # for Turing inversion cannot rely on loop across sites, use the older PBMPopulationApplicatorTr 
 θFix = pbm_spec.θFix
-f_sites_tr = PBMPopulationApplicatorTr(DoubleMM.f_doubleMM_sites, n_indiv; θP, θM, θFix, xPvec = all_data.xP[:,1])
-pred = HVI.apply_model(f_sites_tr, θP_true, θMs_true', all_data.xP)[1]
+f_sites_tr = PBMPopulationApplicatorTr(DoubleMM.f_doubleMM_sites, n_indiv; θP, θI, θFix, xPvec = all_data.xP[:,1])
+pred = HVI.apply_model(f_sites_tr, θP_true, θIs_true', all_data.xP)[1]
 # there is concurrent write to get_tmp(Fixm_dc) across threads
 #   but, all threads write the same value, so may use same pbm
 # pbm_channel = Channel{typeof(f)}(8)
@@ -584,9 +584,9 @@ function create_helper(;
     use_diff_cache::Val{use_dc} = Val(true)
     ) where {chunk, use_dc}
     θsP = Matrix{Float64}(undef, size(θP_true,1), 1)
-    θsMs = Array{Float64}(undef, size(θMs_true,1), 1, size(θMs_true,2))
+    θsIs = Array{Float64}(undef, size(θIs_true,1), 1, size(θIs_true,2))
     y_pred = Array{Float64}(undef, n_obs, 1, n_indiv_all)
-    helpers_raw = (;θsP, θsMs, y_pred)
+    helpers_raw = (;θsP, θsIs, y_pred)
     helpers = use_dc ? map(x -> PAT.DiffCache(x, chunk), helpers_raw) : helpers_raw
 end
 h1 = create_helper()
@@ -601,10 +601,10 @@ end
 
 # # # TODO rename f_batch to pbmodel
 # include("scratch_include.jl")
-# model = fsites(y_o; f, n_θP, n_θM, xP = convert.(Float64, xP), xM = convert.(Float64, xM), σ_o)
+# model = fsites(y_o; f, n_θP, n_θI, xP = convert.(Float64, xP), xM = convert.(Float64, xM), σ_o)
 # tmp = sample(model, NUTS(0,0.65), 2, initial_params = InitFromParams((
 #     ζP = convert.(Float64, log.(CA.getdata(θP_true))), 
-#     ζMs = convert.(Float64, log.(CA.getdata(θMs_true_train)))))
+#     ζIs = convert.(Float64, log.(CA.getdata(θIs_true_train)))))
 # )
 # #ζ0_true .+ eltype(ζ0_true)(0.001))
 
@@ -612,13 +612,13 @@ end
 function sample_resid() 
     @info "sample_resid"
     include("scratch_include.jl")
-    model = f_resid(y_o; pbm = f, θP_true, θMs_true_train, xP, σ_o, prior_resP, prior_resMs, helpers_channel)
-    #model = f_resid(y_o; pbm_channel, θP_true, θMs_true_train, xP, σ_o)
-    #model = f_resid(y_o; f_sites_tr, θP_true, θMs_true_train, xP, σ_o)
+    model = f_resid(y_o; pbm = f, θP_true, θIs_true_train, xP, σ_o, prior_resP, prior_resMs, helpers_channel)
+    #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, xP, σ_o)
+    #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, xP, σ_o)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         # Float64: AdvancedHMC metric is Float64
         rP = ones(n_θP) .* rand(rng, filldist(init_res, n_θP)), 
-        rMs = ones(n_θM, n_indiv_all) .* rand(rng, filldist(init_res, n_θM, n_indiv_all))
+        rMs = ones(n_θI, n_indiv_all) .* rand(rng, filldist(init_res, n_θI, n_indiv_all))
     ))
     initial_params = sample_initial_params()
     adtype = AutoForwardDiff(chunksize=12)
@@ -642,13 +642,13 @@ end
 function sample_agg() # fast can be done interactive
     @info "sample_agg"
     include("scratch_include.jl")
-    model = f_resid_agg(y_o; pbm = f, θP_true, θMs_true_train, xP, σ_o, prior_resP, prior_resM, helpers_channel)
-    #model = f_resid(y_o; pbm_channel, θP_true, θMs_true_train, xP, σ_o)
-    #model = f_resid(y_o; f_sites_tr, θP_true, θMs_true_train, xP, σ_o)
+    model = f_resid_agg(y_o; pbm = f, θP_true, θIs_true_train, xP, σ_o, prior_resP, prior_resM, helpers_channel)
+    #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, xP, σ_o)
+    #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, xP, σ_o)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         # Float64: AdvancedHMC metric is Float64
         rP = ones(n_θP) .* rand(rng, filldist(init_res, n_θP)), 
-        rM = ones(n_θM) .* rand(rng, filldist(init_res, n_θM))
+        rM = ones(n_θI) .* rand(rng, filldist(init_res, n_θI))
     ))
     initial_params = sample_initial_params()
     #initial_params.params[@vn(rMs)]
@@ -676,12 +676,12 @@ end
 function sample_ζ_flatnormalprior()
     @info "sample_ζ_flatnormalprior"
     include("scratch_include.jl")
-    model = fsitesζ_flat(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζMs, helpers_channel)
-    #model = f_resid(y_o; pbm_channel, θP_true, θMs_true_train, xP, σ_o)
-    #model = f_resid(y_o; f_sites_tr, θP_true, θMs_true_train, xP, σ_o)
+    model = fsitesζ_flat(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζIs, helpers_channel)
+    #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, xP, σ_o)
+    #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, xP, σ_o)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         ζP = log.(rand(init_θP)),
-        ζMs = log.(rand(init_θMs)),
+        ζIs = log.(rand(init_θIs)),
     ))
     initial_params = sample_initial_params()
     adtype = AutoForwardDiff(chunksize=12)
@@ -705,10 +705,10 @@ end
 function sample_fsitesθ()
     @info "sample_fsitesθ"
     include("scratch_include.jl")
-    model = fsitesθ(all_data.y_o; pbm = f, all_data.xP, σ_o, prior_θP, prior_θMs, helpers_channel)
+    model = fsitesθ(all_data.y_o; pbm = f, all_data.xP, σ_o, prior_θP, prior_θIs, helpers_channel)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         θP = rand(init_θP),
-        θMs = (rand(init_θMs)),
+        θIs = (rand(init_θIs)),
     ))
     initial_params = sample_initial_params()
     adtype = AutoForwardDiff(chunksize=12)
@@ -741,7 +741,7 @@ function sample_fsitesθ_cont(rng = StableRNG(0815))
             Symbol(par) => chn[par, iter=n_iter, chain=i_chain]
         end))
     end
-    model = fsitesθ(y_o; pbm = f, xP, σ_o, prior_θP, prior_θMs, helpers_channel)
+    model = fsitesθ(y_o; pbm = f, xP, σ_o, prior_θP, prior_θIs, helpers_channel)
     adtype = AutoForwardDiff(chunksize=12)
     #tmp = sample(rng, model, NUTS(0, 0.65; adtype), 2; initial_params=initial_params[1])
     n_sample_NUTS = 2_000
@@ -765,18 +765,18 @@ function sample_fsitesθ2()
     chnt = compute_θchain(chn)
     n_iter = FlexiChains.niters(chn)
     init_θP = (iter) -> chnt[@vn(θP), iter=iter, chain=1]
-    init_θMs = (iter) -> chnt[@vn(θMs), iter=iter, chain=1]
+    init_θIs = (iter) -> chnt[@vn(θIs), iter=iter, chain=1]
     rng3 = StableRNG(0815)
-    init_θMs(3)
+    init_θIs(3)
     sample_initial_params = (rng) -> begin
         iter = rand(rng, 1:n_iter) # needs to be consistent across P and Ms
         InitFromParams((
             θP = init_θP(iter),
-            θMs = init_θMs(iter),
+            θIs = init_θIs(iter),
         ))
     end
     initial_params_ = map(_ ->sample_initial_params(rng3), 1:n_threads)
-    model = fsitesθ(y_o; pbm = f, xP, σ_o, prior_θP, prior_θMs, helpers_channel)
+    model = fsitesθ(y_o; pbm = f, xP, σ_o, prior_θP, prior_θIs, helpers_channel)
     adtype = AutoForwardDiff(chunksize=12)
     #tmp = sample(rng3, model, NUTS(0, 0.65; adtype), 2; initial_params=sample_initial_params(rng3))
     n_sample_NUTS = 700
@@ -793,10 +793,10 @@ end
 function sample_fsitesζ()
     @info "sample_fsitesζ"
     include("scratch_include.jl")
-    model = fsitesζ(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζMs, helpers_channel)
+    model = fsitesζ(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζIs, helpers_channel)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         ζP = log.(rand(init_θP)),
-        ζMs = log.(rand(init_θMs)),
+        ζIs = log.(rand(init_θIs)),
     ))
     initial_params = sample_initial_params()
     adtype = AutoForwardDiff(chunksize=12)
@@ -815,16 +815,16 @@ function sample_fsitesζ()
 end
 #sample_fsitesζ()
 
-# same as fsitesζ but deviding transformation correction of ζMs by n_indiv
+# same as fsitesζ but deviding transformation correction of ζIs by n_indiv
 function sample_fsitesζ2()
     @info "sample_fsitesζ2"
     include("scratch_include.jl")
     local rng3, model, sample_initial_params, initial_params, adtype, n_sample_NUTS, chn
-    model = fsitesζ2(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζMs, helpers_channel)
+    model = fsitesζ2(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζIs, helpers_channel)
     rng3 = StableRNG(1234)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         ζP = log.(rand(rng, init_θP)),
-        ζMs = log.(rand(rng, init_θMs)),
+        ζIs = log.(rand(rng, init_θIs)),
     ))
     initial_params = sample_initial_params(rng3)
     adtype = AutoForwardDiff(chunksize=12)
@@ -872,11 +872,11 @@ end
 
     chnt = FlexiChains.transform_values(chnm,
         @vn(rP) => (rP -> θP_true .* rP) => @vn(θP),
-        @vn(rMs) => (rMs -> θMs_true_train .* rMs) => @vn(θMs),
+        @vn(rMs) => (rMs -> θIs_true_train .* rMs) => @vn(θIs),
     )
     chnt[:θP]
-    chnt[@vn(θMs[:,1])]
-    chn_s1 = chnt[[@vn(θP), @vn(θMs[:,1])]]
+    chnt[@vn(θIs[:,1])]
+    chn_s1 = chnt[[@vn(θP), @vn(θIs[:,1])]]
     # using 
     plot(chn_s1)
     
@@ -888,17 +888,17 @@ end
 
 
 # """
-# ζMs in chn are all first parameter, all second parameters, ...
-# while ζMsin HVI and f are columns for each site, need to transform, back and forth
+# ζIs in chn are all first parameter, all second parameters, ...
+# while ζIsin HVI and f are columns for each site, need to transform, back and forth
 # """
 # transposeMs = (ζ, intm_PMs, back=false) -> begin
 #     ζc = intm_PMs(ζ)
 #     Ms = back ? reshape(ζc.Ms, reverse(size(ζc.Ms))) : ζc.Ms
 #     ζct = vcat(CA.getdata(ζc.P), vec(CA.getdata(Ms)'))
 # end
-# # θ_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θMs_true_train)));
+# # θ_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θIs_true_train)));
 # # ζ_true = log.(θ_true);
-# θ0_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θMs_true_train'))); # note the transpose
+# θ0_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θIs_true_train'))); # note the transpose
 
 # ζ0_true = log.(θ0_true);
 # #transposeMs(θ0_true, intm_PMs_gen, true) == θ_true
@@ -928,7 +928,7 @@ using DataFrames
 function compare_ζcorrection(rng_seed = 118)
     pt = get_hybridproblem_par_templates(prob)
     keysP = keys(pt.θP)
-    keysM = keys(pt.θM)
+    keysM = keys(pt.θI)
     fname_chains = (
         #mc_ζ_uncor = "intermediate/doubleMM_chain_zeta_normal_$(last(HVI._val_value(scenario))).jld2",
         #mc_ζflat = "intermediate/doubleMM_chain_zeta_normal_$(last(HVI._val_value(scenario))).jld2",
@@ -944,11 +944,11 @@ function compare_ζcorrection(rng_seed = 118)
     chnst = map(compute_θchain, chns);
     chnst12 = map(cut2Ms, chnst);
     # keysP = keys(hp_samp.θsP[:,1])
-    # keysM = keys(hi_agg_samp.θsM[:,1,1])
+    # keysM = keys(hi_agg_samp.θsI[:,1,1])
     include("scratch_include.jl")
     i_indiv_plot = 1:2
     chnst12 = map(chn -> cut2Ms(chn, keysP, keysM; ichains=i_indiv_plot), chnst);
-    chnst12_test = map(chn -> cut2Ms(chn, keysP, keysM; ichains=i_indiv_plot, offset_chains = size(θMs_true_train,2)), chnst);
+    chnst12_test = map(chn -> cut2Ms(chn, keysP, keysM; ichains=i_indiv_plot, offset_chains = size(θIs_true_train,2)), chnst);
     # map(keys, chnst12)
     # (chn12, label) = first(zip(chnst12, keys(chnst12)))
     () -> begin
@@ -959,23 +959,23 @@ function compare_ζcorrection(rng_seed = 118)
             for (chn12, label) in zip(chnst12, keys(chnst12)))...)
     end
     sms = map(chn -> summarystats(chn, split_varnames=false), chnst);
-    smsζ = map(chn -> summarystats(FlexiChains.transform_values(chn,  @vn(θMs) => (x -> log.(x)) => @vn(ζMs)), split_varnames=false), chnst);
+    smsζ = map(chn -> summarystats(FlexiChains.transform_values(chn,  @vn(θIs) => (x -> log.(x)) => @vn(ζIs)), split_varnames=false), chnst);
     #sm = sms[1]
     stdsP = map(sm -> sm[@vn(θP), stat=:std], sms)
     values(stdsP) ./ vec(stdsP[2])
-    meansM = map(sm -> sm[@vn(θMs), stat=:mean], sms)
-    stdsM = map(sm -> sm[@vn(θMs), stat=:std], sms)
-    stdsζM = map(sm -> sm[@vn(ζMs), stat=:std], smsζ)
+    meansM = map(sm -> sm[@vn(θIs), stat=:mean], sms)
+    stdsM = map(sm -> sm[@vn(θIs), stat=:std], sms)
+    stdsζI = map(sm -> sm[@vn(ζIs), stat=:std], smsζ)
     i_test = n_indiv_train .+ (1:n_indiv_test)
     i_par = 1
     #i_par = 2
-    get_MPar_name = (i_par) -> string(keys(θM)[i_par])
+    get_MPar_name = (i_par) -> string(keys(θI)[i_par])
     #
-    #fig = Makie.scatter(θMs_true[1,:], meansM.mc_θ_all[1,:])
-    fig = Makie.scatter(θMs_true[i_par,1:n_indiv_train], meansM.mc_θ_all[i_par,1:n_indiv_train];
+    #fig = Makie.scatter(θIs_true[1,:], meansM.mc_θ_all[1,:])
+    fig = Makie.scatter(θIs_true[i_par,1:n_indiv_train], meansM.mc_θ_all[i_par,1:n_indiv_train];
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel=get_MPar_name(i_par) * " MC all sites" ));
     Makie.ablines!(fig.axis, 0,1)
-    Makie.scatter!(fig.axis, θMs_true[i_par,i_test], meansM.mc_θ_all[i_par,i_test], color="maroon")
+    Makie.scatter!(fig.axis, θIs_true[i_par,i_test], meansM.mc_θ_all[i_par,i_test], color="maroon")
     fig
     # two inversions yield almost the same mean and also std the train indivs
     #   with a few outliers of larger 
@@ -1014,7 +1014,7 @@ function compare_ζcorrection(rng_seed = 118)
         res = res_point = fit_pointwise(rng1, prob; n_epoch = 10_000, patience = 20, p_old = 0.8);    
         # pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist[3:end]), Base.last.(res.loss_test_hist[3:end])); vline!(pl, [res.epoch_best, res.epoch_old] .- 3)
         # next fit the uncertainty, starting from some not overfitted value
-        ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
+        ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θI), :]
         n_batch = size(first(get_hybridproblem_train_dataloader(prob))[1],2)
         res = res_elbo1 = interactive_elbo(rng1, prob; ϕ0c = res_point.ϕc_old, n_epoch=8_000, 
             patience = 50, η=0.001,
@@ -1022,7 +1022,7 @@ function compare_ζcorrection(rng_seed = 118)
             );
         # pl = UnicodePlots.scatterplot(Base.first.(res.loss_test_hist), Base.last.(res.loss_test_hist)); vline!(pl, [res.epoch_best, res.epoch_old])
         ζms_elbo1 = HVI.predict_point_ML(prob, res_elbo1.ϕc; scenario)
-        @test isapprox(ζms_elbo1[1:length(pt.θM), :], ζms_fix; rtol = 0.05)
+        @test isapprox(ζms_elbo1[1:length(pt.θI), :], ζms_fix; rtol = 0.05)
         # fit both together, with higher N_MC and lower learning rate
         res = res_elbo = interactive_elbo(rng1, prob; ϕ0c = res_elbo1.ϕc, n_epoch=8_000, 
             patience = 200, η=0.0001,
@@ -1041,7 +1041,7 @@ function compare_ζcorrection(rng_seed = 118)
             );
         df_hvi = hcat(
             DataFrame(hp_samp.θsP', collect(keys(CA.getaxes(hp_samp.θsP)[1]))),
-            (DataFrame(hi_agg_samp.θsM[:,:,i]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i")) for i in i_indiv_plot)...,
+            (DataFrame(hi_agg_samp.θsI[:,:,i]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsI)[1])) .* "_$i")) for i in i_indiv_plot)...,
         );
         _, batchsize = get_hybridproblem_n_indiv_train_and_batch(prob)
         # if (n_indiv_test % batchsize) != 0
@@ -1056,7 +1056,7 @@ function compare_ζcorrection(rng_seed = 118)
             );
         df_hvi_test = hcat(
             DataFrame(hp_samp_t.θsP', collect(keys(CA.getaxes(hp_samp_t.θsP)[1]))),
-            (DataFrame(hi_agg_samp_t.θsM[:,:,i]', collect(string.(keys(CA.getaxes(hi_agg_samp_t.θsM)[1])) .* "_$i")) for i in i_indiv_plot)...,
+            (DataFrame(hi_agg_samp_t.θsI[:,:,i]', collect(string.(keys(CA.getaxes(hi_agg_samp_t.θsI)[1])) .* "_$i")) for i in i_indiv_plot)...,
         );
         (; prob, res_elbo, df_hvi, df_hvi_test, res_point, res_elbo1)
     end;
@@ -1069,7 +1069,7 @@ function compare_ζcorrection(rng_seed = 118)
     probs = map(x -> x.prob, prob_elbo_dfs);
     res_elbos = map(x -> x.res_elbo, prob_elbo_dfs);
     () -> begin
-        scatterplot(θMs_true_train, )
+        scatterplot(θIs_true_train, )
         res_elbos1 = map(x -> x.res_elbo1, prob_elbo_dfs);
         dfs_hvi = NamedTuple{keys(res_elbos1)}(map(zip(probs, res_elbos1)) do (prob, res_elbo)
             hp_samp, hi_agg_samp = HVI.sample_posterior(rng1, prob, res_elbo.ϕc;
@@ -1077,8 +1077,8 @@ function compare_ζcorrection(rng_seed = 118)
                 );
             df_hvi = hcat(
                 DataFrame(hp_samp.θsP', collect(keys(CA.getaxes(hp_samp.θsP)[1]))),
-                DataFrame(hi_agg_samp.θsM[:,:,1]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_1")),
-                DataFrame(hi_agg_samp.θsM[:,:,2]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_2")),
+                DataFrame(hi_agg_samp.θsI[:,:,1]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsI)[1])) .* "_1")),
+                DataFrame(hi_agg_samp.θsI[:,:,2]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsI)[1])) .* "_2")),
             );
         end);
     end
@@ -1093,7 +1093,7 @@ function compare_ζcorrection(rng_seed = 118)
             (PairPlots.Series(df_hvi, label=string(label))
             for (df_hvi, label) in zip(dfs_hvi_plot, keys(dfs_hvi_plot)))..., 
             PairPlots.Truth(NamedTuple{map(Symbol, (keys(first(chnst12))...,))}(
-                vcat(θP_true, vec(θMs_true[:,i_indiv_plot]))),
+                vcat(θP_true, vec(θIs_true[:,i_indiv_plot]))),
                 label="True Value")            
             );
         Label(fig[0,:], "Comparing posterior on training data")        
@@ -1118,7 +1118,7 @@ function compare_ζcorrection(rng_seed = 118)
         (PairPlots.Series(df_hvi, label=string(label))
         for (df_hvi, label) in zip(dfs_hvi_test_plot, keys(dfs_hvi_test_plot)))..., 
         PairPlots.Truth(NamedTuple{map(Symbol, (keys(first(chnst12))...,))}(
-            vcat(θP_true, vec(θMs_true[:,i_indiv_plot .+ n_indiv_train]))),
+            vcat(θP_true, vec(θIs_true[:,i_indiv_plot .+ n_indiv_train]))),
             label="True Value")            
         );
     Label(fig_test[0,:], "Comparing posterior on test data")        
@@ -1133,25 +1133,25 @@ function compare_ζcorrection(rng_seed = 118)
         # res_elbo = res_elbos[1]
         hp_agg, hi_agg = HVI.predict_stat(rng, prob, res_elbo.ϕc; n_sample_pred, 
             keys_stat = (:mean, :std),);
-        (; hi_agg.ζsM, hi_agg.θsM)
+        (; hi_agg.ζsI, hi_agg.θsI)
     end
     stats_hvi_test = map(probs, res_elbos) do prob, res_elbo
         hp_agg, hi_agg = HVI.predict_stat(rng, prob, res_elbo.ϕc, test_data; n_sample_pred, 
             keys_stat = (:mean, :std),);
-        (; hi_agg.ζsM, hi_agg.θsM)
+        (; hi_agg.ζsI, hi_agg.θsI)
     end
-    fig = Makie.scatter(θMs_true_train[i_par,:], stdsM.mc_θ_all[i_par,1:n_indiv_train];
+    fig = Makie.scatter(θIs_true_train[i_par,:], stdsM.mc_θ_all[i_par,1:n_indiv_train];
         label = "MC all sites",
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel="std(" * get_MPar_name(i_par) * ")" ));
-    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stats_hvi.hvi_batch10th.θsM[i_par,:std,:], label = "HVI")
-    Makie.scatter!(fig.axis, θMs_true_train[i_par,:], stats_hvi.hvi_neglectcor.θsM[i_par,:std,:], label = "HVI neglect cor")
+    Makie.scatter!(fig.axis, θIs_true_train[i_par,:], stats_hvi.hvi_batch10th.θsI[i_par,:std,:], label = "HVI")
+    Makie.scatter!(fig.axis, θIs_true_train[i_par,:], stats_hvi.hvi_neglectcor.θsI[i_par,:std,:], label = "HVI neglect cor")
     axislegend(fig.axis, unique=true)
     fig
-    fig_test = Makie.scatter(θMs_true_test[i_par,:], stdsM.mc_θ_all[i_par,i_test];
+    fig_test = Makie.scatter(θIs_true_test[i_par,:], stdsM.mc_θ_all[i_par,i_test];
         label = "MC all sites",
         axis=(; xlabel=get_MPar_name(i_par) * " true", ylabel="std(" * get_MPar_name(i_par) * ")" ));
-    Makie.scatter!(fig_test.axis, θMs_true_test[i_par,:], stats_hvi_test.hvi_batch10th.θsM[i_par,:std,:], label = "HVI")
-    Makie.scatter!(fig_test.axis, θMs_true_test[i_par,:], stats_hvi_test.hvi_neglectcor.θsM[i_par,:std,:], label = "HVI neglect cor")
+    Makie.scatter!(fig_test.axis, θIs_true_test[i_par,:], stats_hvi_test.hvi_batch10th.θsI[i_par,:std,:], label = "HVI")
+    Makie.scatter!(fig_test.axis, θIs_true_test[i_par,:], stats_hvi_test.hvi_neglectcor.θsI[i_par,:std,:], label = "HVI neglect cor")
     axislegend(fig_test.axis, unique=true)
     fig_test
     () -> begin
@@ -1159,15 +1159,15 @@ function compare_ζcorrection(rng_seed = 118)
         save("intermediate/sdplot_mc_hvi_test_" * get_MPar_name(i_par) * ".svg", fig_test)
     end
     #
-    # scatterplot(log.(θMs_true_train[i_par,:]), means_hvi.hvi_batch10th.ζsM[i_par, :])
+    # scatterplot(log.(θIs_true_train[i_par,:]), means_hvi.hvi_batch10th.ζsI[i_par, :])
     #
     i_par = 2
-    _x = log.(θMs_true_train[i_par,:])
-    fig = Makie.scatter(_x, stdsζM.mc_θ_all[i_par,1:n_indiv_train];
+    _x = log.(θIs_true_train[i_par,:])
+    fig = Makie.scatter(_x, stdsζI.mc_θ_all[i_par,1:n_indiv_train];
         label = "MC train sites",
         axis=(; xlabel="log(" * get_MPar_name(i_par) * ") true", ylabel="std(log(" * get_MPar_name(i_par) * "))" ));
-    Makie.scatter!(fig.axis, _x, stats_hvi.hvi_batch10th.ζsM[i_par,:std,:], label = "HVI")
-    Makie.scatter!(fig.axis, _x, stats_hvi.hvi_neglectcor.ζsM[i_par,:std,:], label = "HVI neglect cor")
+    Makie.scatter!(fig.axis, _x, stats_hvi.hvi_batch10th.ζsI[i_par,:std,:], label = "HVI")
+    Makie.scatter!(fig.axis, _x, stats_hvi.hvi_neglectcor.ζsI[i_par,:std,:], label = "HVI neglect cor")
     axislegend(fig.axis, unique=true)
     fig
     () -> begin
@@ -1179,12 +1179,12 @@ function compare_ζcorrection(rng_seed = 118)
         #    rather correlating to the misfit between true data and HMC estimate
         # compute those correlations from MC sample
         chn = chnst.mc_θ_train
-        pos_θM = pt.θM; pos_θM .= 1:length(pt.θM); pos_θM = convert.(Int, pos_θM)
+        pos_θI = pt.θI; pos_θI .= 1:length(pt.θI); pos_θI = convert.(Int, pos_θI)
         i_indiv = 1
         i_θI = 1
-        corrs = map(pos_θM) do i_θI
+        corrs = map(pos_θI) do i_θI
             corrs = map(1:n_indiv_train) do i_indiv
-                cor(vec(Array(chn[@vn(θP[1])])), vec(Array(chn[@varname(θMs[i_θI,i_indiv])])))
+                cor(vec(Array(chn[@vn(θP[1])])), vec(Array(chn[@varname(θIs[i_θI,i_indiv])])))
             end
         end
         UnicodePlots.histogram(corrs[1]) # slightly stronger correlations with r1
@@ -1200,8 +1200,8 @@ function compare_ζcorrection(rng_seed = 118)
                 );
             df_hvi = hcat(
                 DataFrame(hp_samp.θsP', collect(keys(CA.getaxes(hp_samp.θsP)[1]))),
-                DataFrame(hi_agg_samp.θsM[:,:,i_indiv_min]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i_indiv_min")),    
-                DataFrame(hi_agg_samp.θsM[:,:,i_indiv_max]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsM)[1])) .* "_$i_indiv_max")),
+                DataFrame(hi_agg_samp.θsI[:,:,i_indiv_min]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsI)[1])) .* "_$i_indiv_min")),    
+                DataFrame(hi_agg_samp.θsI[:,:,i_indiv_max]', collect(string.(keys(CA.getaxes(hi_agg_samp.θsI)[1])) .* "_$i_indiv_max")),
             );
         end)
         chn_cor = cut2Ms(chn, keysP, keysM; ichains=i_indiv_plot)
@@ -1211,7 +1211,7 @@ function compare_ζcorrection(rng_seed = 118)
             (PairPlots.Series(df_hvi, label=string(label))
             for (df_hvi, label) in zip(dfs_hvi_cor, keys(dfs_hvi_cor)))..., 
             PairPlots.Truth(NamedTuple{map(Symbol, (keys(chn_cor)...,))}(
-                vcat(θP_true, vec(θMs_true[:,i_indiv_plot]))),
+                vcat(θP_true, vec(θIs_true[:,i_indiv_plot]))),
                 label="True Value")            
             );
         Label(fig[0,:], "Comparing posterior on training data of strong population-individual correlations")        
@@ -1231,7 +1231,7 @@ function inspect_parcost_fluct()
     prob_res = create_problem(; scenario = scenario_comb, shuffle = true)
     prob = prob_res.prob
     pt = get_hybridproblem_par_templates(prob)
-    n_θM = length(pt.θM)
+    n_θI = length(pt.θI)
     solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
     rng = StableRNG(111)
     res = res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
@@ -1252,25 +1252,25 @@ function inspect_parcost_fluct()
     # inspect which quantity in ϕ is fluctuating most in relating to its uncertainty
     #     irst determine uncertainty using NegElboFixϕgμI
     solver_elbo1 =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
-    ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
-    @view(ζms_fix[(n_θM + 1):end,:]) .= eltype(ζms_fix)(NaN)
+    ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θI), :]
+    @view(ζms_fix[(n_θI + 1):end,:]) .= eltype(ζms_fix)(NaN)
     n_batch = get_hybridproblem_n_batchmax(prob; scenario)
     res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
         ϕ0c = res_point.ϕc, 
         epochs = 1_000, 
         patience = 200,);
     rngp = StableRNG(112)
-    sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsM,))
+    sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsI,))
     sts_pop.ζsP[:,:std]
-    sts_ind.ζsM[:,:std,:]
+    sts_ind.ζsI[:,:std,:]
     #   next compute std across batch predictions and its proportion of estimated uncerainty
     #       at the test dataset
     ϕcb = first(last.(res.batches_best))
     ζsIb = stack(map(last.(res.batches_best)) do ϕcb
-        tmp1 = HVI.predict_point_ML(prob, ϕcb, prob_res.test_data)[1:length(pt.θM), :]
+        tmp1 = HVI.predict_point_ML(prob, ϕcb, prob_res.test_data)[1:length(pt.θI), :]
     end)
     ζsIb_std = std(ζsIb; dims=3)[:,:,1]
-    rel_stdI_batch = ζsIb_std ./ sts_ind.ζsM[:,:std,:]
+    rel_stdI_batch = ζsIb_std ./ sts_ind.ζsI[:,:std,:]
 
     histogram(vec(rel_stdI_batch))
     ζsPb = stack(map(last.(res.batches_best)) do ϕcb
@@ -1318,10 +1318,10 @@ function interactive_after_sample()
     
     chn12 = cut2Ms(chn)
     Makie.plot(chn2_12)
-    chn2_12 = cut2Ms(chn2) #chn2[[@vn(θP), @vn(θMs[:,1]), @vn(θMs[:,2])]]
+    chn2_12 = cut2Ms(chn2) #chn2[[@vn(θP), @vn(θIs[:,1]), @vn(θIs[:,2])]]
     θP_true
-    θMs_true_train[:,1:2]
-    log.(θMs_true_train[:,1:2])
+    θIs_true_train[:,1:2]
+    log.(θIs_true_train[:,1:2])
     log.(θP_true)
     FlexiChains.Makie.meanplot(chn12) # larger uncertainty at the start
     # slow mixing of chains, and posterior of 0.86 rather than 1 for thetaMs[1,2]
@@ -1337,13 +1337,13 @@ function interactive_after_sample()
     chnm = merge_chains(chn)
     chnt = compute_θchain(chnm)
     # inspect mean
-    chn12 = chnt[[@vn(θP), @vn(θMs[:,1]), @vn(θMs[:,2])]]
-    chn2_12 = chnt2[[@vn(θP), @vn(θMs[:,1]), @vn(θMs[:,2])]]
+    chn12 = chnt[[@vn(θP), @vn(θIs[:,1]), @vn(θIs[:,2])]]
+    chn2_12 = chnt2[[@vn(θP), @vn(θIs[:,1]), @vn(θIs[:,2])]]
     pairplot(DataFrame(chn12)[:,3:end], DataFrame(chn2_12)[:,3:end])
     pairplot(chnt2)
     pairplot(chn2_12)
-    θMs_true_train[:,1]
-    θMs_true_train[:,2]
+    θIs_true_train[:,1]
+    θIs_true_train[:,2]
 
     # compute statistics
     sm = summarystats(chn12)    
@@ -1369,8 +1369,8 @@ function interactive_after_sample()
         fname_K1global = "intermediate/doubleMM_chain_zeta_K1global.jld2"
         chain_K1global = load(fname_K1global, "chn"; iotype = IOStream);
         ζsP_hmc_K1global = Array(chain_K1global)[:,1:n_θP]'
-        ζsMst_hmc_K1global = reshape(Array(chain_K1global)[:,(n_θP+1) : end], n_sample_NUTS, n_indiv_all, n_θM)
-        ζsMs_hmc_K1global = permutedims(ζsMst_hmc_K1global, (2,3,1))
+        ζsIst_hmc_K1global = reshape(Array(chain_K1global)[:,(n_θP+1) : end], n_sample_NUTS, n_indiv_all, n_θI)
+        ζsIs_hmc_K1global = permutedims(ζsIst_hmc_K1global, (2,3,1))
     end
 
     #ζi = first(eachrow(Array(chn)))
@@ -1379,23 +1379,23 @@ function interactive_after_sample()
     f_allsites = create_nsite_applicator(f, n_indiv_all)
     #ζs = mapreduce(ζi -> transposeMs(ζi, intm_PMs_gen, true), hcat, eachrow(Array(chn)));
     ζsP = Array(chn)[:,1:n_θP]'
-    ζsMs = reshape(Array(chn)[:,(n_θP+1) : end], n_sample_NUTS, n_indiv_all, n_θM)
+    ζsIs = reshape(Array(chn)[:,(n_θP+1) : end], n_sample_NUTS, n_indiv_all, n_θI)
     # need to reshape according to generate_ζ, with columns of parameters
-    ζsMs_tr = permutedims(ζsMs, (2,3,1))
-    ζsMs_tr[:,:,1]  # first sample: n_site x n_par
-    ζsMs_tr[:,1,:]  # first parameter n_site x n_sample 
+    ζsIs_tr = permutedims(ζsIs, (2,3,1))
+    ζsIs_tr[:,:,1]  # first sample: n_site x n_par
+    ζsIs_tr[:,1,:]  # first parameter n_site x n_sample 
 
     trans_mP=StackedArray(transP, size(ζsP, 2))
-    trans_mMs=StackedArray(transM, size(ζsMs_tr, 1) * size(ζsMs_tr, 3))
-    θsP, θsMs_tr = transform_ζs(ζsP, ζsMs_tr; trans_mP, trans_mMs)
-    y = f(θsP, θsMs_tr, f, xP) 
-    #(; y, θsP, θsMs_tr) = HVI.apply_f_trans(ζsP, ζsMs, f_allsites, xP; transP, transM);
-    (y_hmc, θsP_hmc, θsMs_hmc) = (; y, θsP, θsMs_tr);
+    trans_mMs=StackedArray(transI, size(ζsIs_tr, 1) * size(ζsIs_tr, 3))
+    θsP, θsIs_tr = transform_ζs(ζsP, ζsIs_tr; trans_mP, trans_mMs)
+    y = f(θsP, θsIs_tr, f, xP) 
+    #(; y, θsP, θsIs_tr) = HVI.apply_f_trans(ζsP, ζsIs, f_allsites, xP; transP, transI);
+    (y_hmc, θsP_hmc, θsIs_hmc) = (; y, θsP, θsIs_tr);
 
         
     () -> begin # check that the model predicts the same as HVI-code
         _parnames = Symbol.(vcat([
-            "ζP[1]"], ["ζMs[1, :][$i]" for i in i_indiv_train], ["ζMs[2, :][$i]" for i in i_indiv_train]))
+            "ζP[1]"], ["ζIs[1, :][$i]" for i in i_indiv_train], ["ζIs[2, :][$i]" for i in i_indiv_train]))
         #chain0 = Chains(transposeMs(ζ_true, intm_PMs_gen)', _parnames);
         chain0 = Chains(ζ0_true', _parnames); # transpose here only for chn array
         y0inv = generated_quantities(model, chain0)[1, 1]
@@ -1406,7 +1406,7 @@ function interactive_after_sample()
 
     () -> begin # plot chn
         #@usingany FigureHelpers, CairoMakie
-        # θP and first θMs_tr 
+        # θP and first θIs_tr 
         ch = chn[:,vcat(1:n_θP, n_θP+1, n_θP+n_indiv_all+1),:];
         fig = plot_chn(ch)
         save("tmp.svg", fig)
@@ -1429,11 +1429,11 @@ function interactive_after_sample()
     pdf(prior_ζ, log(θP_true[1]))
 
     mean_θP = CA.ComponentArray(mean(θsP; dims = 2)[:, 1], CA.getaxes(θP_true))
-    mean_θMs = CA.ComponentArray(mean(θsMs_tr; dims = 3)[:,:, 1], CA.getaxes(θMs_true_train'))
+    mean_θIs = CA.ComponentArray(mean(θsIs_tr; dims = 3)[:,:, 1], CA.getaxes(θIs_true_train'))
     histogram(θsP .- θP_true)  # all overestimated ? 
-    plt = scatterplot(θMs_true_train'[:,1], mean_θMs[:,1]);
+    plt = scatterplot(θIs_true_train'[:,1], mean_θIs[:,1]);
     lineplot!(plt, 0, 1)
-    plt = scatterplot(θMs_true_train'[:,2], mean_θMs[:,2]);
+    plt = scatterplot(θIs_true_train'[:,2], mean_θIs[:,2]);
     lineplot!(plt, 0, 1)
 
     #------------------ compare HVI vs HMC sample
@@ -1467,11 +1467,11 @@ function interactive_after_sample()
         ζsP_hvi_neglect_cor = log.(θsP2_neglect_cor) 
         ζsP_hvi_K1global = log.(θsP2_K1global) 
         ζsP_hmc = log.(θsP_hmc)
-        ζsMs_hvi = log.(θsMs2_tr)
-        ζsMs_hvi_indep = log.(θsMs2_tr_indep) 
-        ζsMs_hvi_neglect_cor = log.(θsMs2_tr_neglect_cor) 
-        ζsMs_hvi_K1global = log.(θsMs2_tr_K1global) 
-        ζsMs_hmc = log.(θsMs_hmc)
+        ζsIs_hvi = log.(θsIs2_tr)
+        ζsIs_hvi_indep = log.(θsIs2_tr_indep) 
+        ζsIs_hvi_neglect_cor = log.(θsIs2_tr_neglect_cor) 
+        ζsIs_hvi_K1global = log.(θsIs2_tr_K1global) 
+        ζsIs_hmc = log.(θsIs_hmc)
         # int_pms = interpreters.PMs
         # par_pos = int_pms(1:length(int_pms))
         #i_indiv_train = 1:10
@@ -1496,15 +1496,15 @@ function interactive_after_sample()
             )
         end 
         dfMs = mapreduce(vcat, i_indiv_train) do i_site 
-            mapreduce(vcat, axes(θM,1)) do i_par
+            mapreduce(vcat, axes(θI,1)) do i_par
                 #pos = par_pos.Ms[i_par, i_site]
                 DataFrame(
                     value = vcat(
-                        ζsMs_hvi[i_site,i_par,:], 
-                        ζsMs_hmc[i_site,i_par,:], 
-                        ζsMs_hvi_indep[i_site,i_par,:],
-                        ζsMs_hvi_neglect_cor[i_site,i_par,:],),
-                    variable = lower_lastdigits.(keys(θM)[i_par]),
+                        ζsIs_hvi[i_site,i_par,:], 
+                        ζsIs_hmc[i_site,i_par,:], 
+                        ζsIs_hvi_indep[i_site,i_par,:],
+                        ζsIs_hvi_neglect_cor[i_site,i_par,:],),
+                    variable = lower_lastdigits.(keys(θI)[i_par]),
                     site = "site $(i_site)",
                     Method = scen
                 )
@@ -1521,10 +1521,10 @@ function interactive_after_sample()
                 )
             end,
             mapreduce(vcat, i_indiv_train) do i_site 
-                mapreduce(vcat, axes(θM,1)) do i_par
+                mapreduce(vcat, axes(θI,1)) do i_par
                     DataFrame(
-                        value = ζMs_true_train[i_par, i_site],
-                        variable = lower_lastdigits.(keys(θM)[i_par]),
+                        value = ζIs_true_train[i_par, i_site],
+                        variable = lower_lastdigits.(keys(θI)[i_par]),
                         site = "site $(i_site)",
                         Method = :true
                     )
@@ -1535,7 +1535,7 @@ function interactive_after_sample()
         plot_par_densities = (dfs; makie_config = makie_config) -> begin
             plt = (data(dfs) * mapping(:value=> (x -> x ) => "", color=:Method) * AlgebraOfGraphics.density(datalimits=extrema) +
                 data(df_true) * mapping(:value => "") * visual(VLines; color=:blue, linestyle=:dash)) * 
-                mapping(col=:variable => sorter(lower_lastdigits.(vcat(keys(θP)..., keys(θM)...))), 
+                mapping(col=:variable => sorter(lower_lastdigits.(vcat(keys(θP)..., keys(θI)...))), 
                     row = (:site => nonnumeric)) 
                 #mapping(col=:variable, row = (:site => nonnumeric)) 
             #fig = Figure(size = get_fig_size(makie_config, xfac=1, width2height = 1/2)); # 10 sites
@@ -1648,16 +1648,16 @@ function interactive_after_sample()
 
     ## Arguments
     _ζsP: n_P x n_pred matrix of draws of predicted cross-sites parameters
-    _ζsMs: n_site x n_M x n_pred of draws of predicted physical parameters
+    _ζsIs: n_site x n_M x n_pred of draws of predicted physical parameters
 
     returns sdP (n_P), sdMs (n_site x n_M), cor_PMs n_P + (n_M * length(i_indiv_train)) square matrix
     """
-    function compute_sd_cor_PMs(_ζsP, _ζsMs; i_sites_inspect = [1,2,3])
+    function compute_sd_cor_PMs(_ζsP, _ζsIs; i_sites_inspect = [1,2,3])
         mP = mean(_ζsP; dims=2)
         residP = _ζsP .- mP
         sdP = vec(std(residP; dims=2))
-        mMs = mean(_ζsMs; dims=3)[:,:,1]
-        residMs = _ζsMs .- mMs
+        mMs = mean(_ζsIs; dims=3)[:,:,1]
+        residMs = _ζsIs .- mMs
         sdMs = std(residMs; dims=3)[:,:,1]
         residMst = permutedims(residMs[i_sites_inspect,:,:], (2,1,3)) # n_M x n_site x n_pred
         residPMst = vcat(residP, 
@@ -1684,18 +1684,18 @@ function interactive_after_sample()
     () -> begin # inspect correlation of residuals
         # get true 
         i_sites_inspect = [1,2,3]
-        sdP_hmc, sdMs_hmc, corPMs_hmc = compute_sd_cor_PMs(ζsP_hmc, ζsMs_hmc; i_sites_inspect)
-        sdP_hvi, sdMs_hvi, corPMs_hvi = compute_sd_cor_PMs(ζsP_hvi, ζsMs_hvi; i_sites_inspect)
+        sdP_hmc, sdMs_hmc, corPMs_hmc = compute_sd_cor_PMs(ζsP_hmc, ζsIs_hmc; i_sites_inspect)
+        sdP_hvi, sdMs_hvi, corPMs_hvi = compute_sd_cor_PMs(ζsP_hvi, ζsIs_hvi; i_sites_inspect)
         sdP_hvi_indep, sdMs_hvi_indep, corPMs_hvi_indep = compute_sd_cor_PMs(
-            ζsP_hvi_indep, ζsMs_hvi_indep; i_sites_inspect)
+            ζsP_hvi_indep, ζsIs_hvi_indep; i_sites_inspect)
         sdP_hvi_neglect_cor, sdMs_hvi_neglect_cor, corPMs_hvi_neglect_cor = compute_sd_cor_PMs(
-            ζsP_hvi_neglect_cor, ζsMs_hvi_neglect_cor; i_sites_inspect)
+            ζsP_hvi_neglect_cor, ζsIs_hvi_neglect_cor; i_sites_inspect)
         sdP_hvi_K1global, sdMs_hvi_K1global, corPMs_hvi_K1global = compute_sd_cor_PMs(
-            ζsP_hvi_K1global, ζsMs_hvi_K1global; i_sites_inspect)
+            ζsP_hvi_K1global, ζsIs_hvi_K1global; i_sites_inspect)
         sdP_hmc_K1global, sdMs_hmc_K1global, corPMs_hmc_K1global = compute_sd_cor_PMs(
-            ζsP_hmc_K1global, ζsMs_hmc_K1global; i_sites_inspect)
+            ζsP_hmc_K1global, ζsIs_hmc_K1global; i_sites_inspect)
         # no correlations of K2(global) ML parameters in inversion?
-        par_names = vcat(["global $k" for k in keys(θP)], vec(["site $i $k" for k in keys(θM), i in i_sites_inspect]))
+        par_names = vcat(["global $k" for k in keys(θP)], vec(["site $i $k" for k in keys(θI), i in i_sites_inspect]))
         par_names_globalK1 = vcat(["global K1" for k in keys(θP)], vec(["site $i $k" for k in (:r1, :K2), i in i_sites_inspect]))
         fig = draw_cor_fig(corPMs_hmc, "Hamiltonian Monte Carlo posterior"; makie_config, par_names)
         save_with_config("intermediate/cor_hmc_$(last(HVI._val_value(scenario)))", fig; makie_config)
@@ -1711,22 +1711,22 @@ function interactive_after_sample()
         save_with_config("intermediate/cor_hmc_K1global_$(last(HVI._val_value(scenario)))", fig; makie_config)
 
 
-        df_sd = reduce(vcat, map(axes(θM,1)) do i_par 
+        df_sd = reduce(vcat, map(axes(θI,1)) do i_par 
             vcat(DataFrame(
             Method = :hmc,
-            par = lower_lastdigits.(keys(θM)[i_par]),
+            par = lower_lastdigits.(keys(θI)[i_par]),
             sd = sdMs_hmc[:,i_par],
-            value = ζMs_true_train'[:,i_par],
+            value = ζIs_true_train'[:,i_par],
         ), DataFrame(
             Method = :hvi,
-            par = lower_lastdigits.(keys(θM)[i_par]),
+            par = lower_lastdigits.(keys(θI)[i_par]),
             sd = sdMs_hvi[:,i_par],
-            value = ζMs_true_train'[:,i_par],
+            value = ζIs_true_train'[:,i_par],
         ), DataFrame(
             Method = :neglect_cor,
-            par = lower_lastdigits.(keys(θM)[i_par]),
+            par = lower_lastdigits.(keys(θI)[i_par]),
             sd = sdMs_hvi_neglect_cor[:,i_par],
-            value = ζMs_true_train'[:,i_par],
+            value = ζIs_true_train'[:,i_par],
         ),)
         end)
         plt = data(df_sd) * mapping(color=:Method=>"", row=:par) * 
@@ -1760,54 +1760,54 @@ function interactive_after_sample()
         prior_θn(3)
         prob = HybridProblem(prob0);
 
-        (; θM, θP) = get_hybridproblem_par_templates(prob; scenario)
-        n_θM, n_θP = length.((θM, θP))
+        (; θI, θP) = get_hybridproblem_par_templates(prob; scenario)
+        n_θI, n_θP = length.((θI, θP))
         pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
         f = TODO
 
         @model function fsites_uc(
-                y, ::Type{T} = Float64; f, n_θP, n_θM, σ_o, n_obs = length(σ_o)) where {T}
+                y, ::Type{T} = Float64; f, n_θP, n_θI, σ_o, n_obs = length(σ_o)) where {T}
             n_obs, n_site = size(y)
             prior_θP = prior_θn(n_θP)
-            prior_θM_sites = fill(prior_θn(n_site), n_θM)
+            prior_θI_sites = fill(prior_θn(n_site), n_θI)
             θP ~ prior_θP #MvNormal(n_θP, 10.0)
             # CAUTION: order of vectorizing matrix depends on order of ~
             # need to assign each variable in first site first, then second site, ...
             #   need to construct different MvNormal prior if std differs by variable
             # or need to take care when extracting samples or specifying initial conditions
-            θMs = Matrix{T}(undef, n_θM, n_site)
-            # the first loop vectorizes θMs by columns but is much slower
+            θIs = Matrix{T}(undef, n_θI, n_site)
+            # the first loop vectorizes θIs by columns but is much slower
             # for i_site in 1:n_site
-            #     ζMs[:, i_site] ~ prior_ζn(n_θM) #MvNormal(n_site, 10.0)
+            #     ζIs[:, i_site] ~ prior_ζn(n_θI) #MvNormal(n_site, 10.0)
             # end
-            # this loop is faster, but vectorizes θMs by rows in parameter vector
-            for i_par in 1:n_θM
-                θMs[i_par, :] ~ prior_θM_sites[i_par]
+            # this loop is faster, but vectorizes θIs by rows in parameter vector
+            for i_par in 1:n_θI
+                θIs[i_par, :] ~ prior_θI_sites[i_par]
             end
             # this fills in rows first, but is also slower- why?    
-            #ζMs[:] ~ prior_ζn(n_θM * n_site) 
+            #ζIs[:] ~ prior_ζn(n_θI * n_site) 
             # assume σ_o known, see f_MM
             #σ_o ~ truncated(Normal(0, 1); lower=0)
-            y_pred = f(θP, θMs', xP)[2] # first is global return
+            y_pred = f(θP, θIs', xP)[2] # first is global return
             #i_obs = 1
             for i_obs in 1:n_obs
                 #pdf(MvNormal(y_pred[i_obs,:], σ_o[i_obs]),y[i_obs,:])
                 y[i_obs, :] ~ MvNormal(y_pred[i_obs, :], σ_o[i_obs]) # single value σ instead of variance
             end
             #Main.@infiltrate_main # step to second time 
-            # θMs_MCc[:,:,1] # checking row- or column-order of θMs
-            # exp.(ζMs)
+            # θIs_MCc[:,:,1] # checking row- or column-order of θIs
+            # exp.(ζIs)
             y_pred
         end
-        model_uc = fsites_uc(y_o; f, n_θP, n_θM, σ_o)
+        model_uc = fsites_uc(y_o; f, n_θP, n_θI, σ_o)
 
         () -> begin # check that the model predicts the same as HVI-code
             _parnames = Symbol.(vcat([
-                "θP[1]"], ["θMs[1, :][$i]" for i in i_indiv_train], ["θMs[2, :][$i]" for i in i_indiv_train]))
+                "θP[1]"], ["θIs[1, :][$i]" for i in i_indiv_train], ["θIs[2, :][$i]" for i in i_indiv_train]))
             #chain0 = Chains(transposeMs(ζ_true, intm_PMs_gen)', _parnames);
             chain0 = Chains(θ0_true', _parnames); # transpose here only for chn array
             y0inv = generated_quantities(model_uc, chain0)[1, 1]
-            y0pred = f(θP_true,  θMs_true_train, xP)[2]
+            y0pred = f(θP_true,  θIs_true_train, xP)[2]
             y0pred .- y_true 
             y0inv .- y_true
         end
@@ -1852,9 +1852,9 @@ function interactive_after_sample()
 
         mean_θ = CA.ComponentVector(mean(CA.getdata(θ); dims = 2)[:, 1], CA.getaxes(θ[:, 1])[1])
         histogram(θ[:P, :] .- θP_true)  # all overestimated ? 
-        plt = scatterplot(θMs_true_train[1, :], mean_θ.Ms[1, :]);
+        plt = scatterplot(θIs_true_train[1, :], mean_θ.Ms[1, :]);
         lineplot!(plt, 0, 1)
-        plt = scatterplot(θMs_true_train[2, :], mean_θ.Ms[2, :]);
+        plt = scatterplot(θIs_true_train[2, :], mean_θ.Ms[2, :]);
         lineplot!(plt, 0, 1)
     end  # depr DEMC constrained scale
 
@@ -1864,25 +1864,25 @@ function interactive_after_sample()
     mean_ζP_MC = mapslices(mean, CA.getdata(ζP_MCc), dims = 2)[:, 1]
     var_ζP_MC = map(x -> var(x; corrected = false), eachrow(ζP_MCc))
 
-    mean_ζMs_MC = mapslices(mean, CA.getdata(ζMs_MCc), dims = 3)[:, :, 1]
-    var_ζMs_MC = mapslices(x -> var(x; corrected = false), CA.getdata(ζMs_MCc), dims = 3)[
+    mean_ζIs_MC = mapslices(mean, CA.getdata(ζIs_MCc), dims = 3)[:, :, 1]
+    var_ζIs_MC = mapslices(x -> var(x; corrected = false), CA.getdata(ζIs_MCc), dims = 3)[
         :, :, 1]
 
     hcat(log.(θP_true), mean_ζP_MC)
 
-    scatterplot(vec(log.(θMs_true_train)), vec(mean_ζMs_MC))
-    cor(vec(log.(θMs_true_train)), vec(mean_ζMs_MC))
+    scatterplot(vec(log.(θIs_true_train)), vec(mean_ζIs_MC))
+    cor(vec(log.(θIs_true_train)), vec(mean_ζIs_MC))
 
-    scatterplot(mean_ζMs_MC[1, :], log.(var_ζMs_MC[1, :]))
-    scatterplot(mean_ζMs_MC[2, :], log.(var_ζMs_MC[2, :]))
+    scatterplot(mean_ζIs_MC[1, :], log.(var_ζIs_MC[1, :]))
+    scatterplot(mean_ζIs_MC[2, :], log.(var_ζIs_MC[2, :]))
 
     # predictive posterior uncertainty
     # θ = first(eachcol(θs_MC))
     y_pred = stack(map(eachcol(θs_MC)) do θ
         θc = int_θPMs(θ)
-        #θP, θMs = @view(θ[1:n_θP]), reshape(@view(θ[n_θP+1:end, :]), n_θM, :)
-        θP, θMs = θc.θP, θc.θMs
-        y_pred_i = map_f_each_site(f_doubleMM, θMs, θP)
+        #θP, θIs = @view(θ[1:n_θP]), reshape(@view(θ[n_θP+1:end, :]), n_θI, :)
+        θP, θIs = θc.θP, θc.θIs
+        y_pred_i = map_f_each_site(f_doubleMM, θIs, θP)
     end)
     #hcat(y_pred[:,1,1], y_pred_gen[:,1,1])
 
@@ -1903,15 +1903,15 @@ function interactive_after_sample()
 
     # correlation r1 and K1 (original and log scale)
     i_site = 5
-    scatterplot(ζMs_MCc[:r1, i_site, :], ζMs_MCc[:K1, i_site, :])
-    scatterplot(θMs_MCc[:r1, i_site, :], θMs_MCc[:K1, i_site, :])
+    scatterplot(ζIs_MCc[:r1, i_site, :], ζIs_MCc[:K1, i_site, :])
+    scatterplot(θIs_MCc[:r1, i_site, :], θIs_MCc[:K1, i_site, :])
 
     # correlation r1 and K2 (physical) (original and log scale)
-    scatterplot(ζMs_MCc[:r1, i_site, :], ζP_MCc[:K2, :])
-    scatterplot(θMs_MCc[:r1, i_site, :], θPs_MCc[:K2, :])
-    cor(ζMs_MCc[:r1, i_site, :], ζP_MCc[:K2, :]) # only weak
+    scatterplot(ζIs_MCc[:r1, i_site, :], ζP_MCc[:K2, :])
+    scatterplot(θIs_MCc[:r1, i_site, :], θPs_MCc[:K2, :])
+    cor(ζIs_MCc[:r1, i_site, :], ζP_MCc[:K2, :]) # only weak
 
-    ζPM1_MCc = vcat(θPs_MCc, θMs_MCc[:, i_site, :])
+    ζPM1_MCc = vcat(θPs_MCc, θIs_MCc[:, i_site, :])
     cor(CA.getdata(ζPM1_MCc)') # increases with larger σ_o (repeated with changed code)
 
     save_prefious_MCSampling = () -> begin

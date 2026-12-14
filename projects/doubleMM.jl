@@ -32,10 +32,10 @@ cdev = gdev isa MLDataDevices.AbstractGPUDevice ? cpu_device() : identity
 
 #------ setup synthetic data and training data loader
 prob0_ = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
-(; xM, θP_true, θMs_true, xP,  y_true, y_o, y_unc
+(; xM, θP_true, θIs_true, xP,  y_true, y_o, y_unc
 ) = gen_hybridproblem_synthetic(rng, DoubleMM.DoubleMMCase(); scenario);
 n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob0_; scenario)
-ζP_true, ζMs_true = log.(θP_true), log.(θMs_true)
+ζP_true, ζIs_true = log.(θP_true), log.(θIs_true)
 itrain_sites = 1:n_site
 n_site, n_batch = get_hybridproblem_n_indiv_train_and_batch(prob0_; scenario)
 train_dataloader = MLUtils.DataLoader(
@@ -59,12 +59,12 @@ n_epoch = 80
     maxiters = n_batches_in_epoch * n_epoch);
 # update the problem with optimized parameters
 prob0o = prob1o =probo;
- y_pred, θMs_tr = gf(prob0o; scenario, is_inferred=Val(true));
+ y_pred, θIs_tr = gf(prob0o; scenario, is_inferred=Val(true));
 # @descend_code_warntype gf(prob0o; scenario)
 #@usingany UnicodePlots
-plt = scatterplot(θMs_true'[:, 1], θMs_tr[:, 1]);
+plt = scatterplot(θIs_true'[:, 1], θIs_tr[:, 1]);
 lineplot!(plt, 0, 1)
-scatterplot(θMs_true'[:,2], θMs_tr[:,2])
+scatterplot(θIs_true'[:,2], θIs_tr[:,2])
 prob0o.θP
 #scatterplot(vec(y_true), vec(y_o))
 #scatterplot(vec(y_true), vec(y_pred))
@@ -77,13 +77,13 @@ histogram(vec(y_pred) - vec(y_true)) # predictions centered around y_o (or y_tru
     (; ϕ, resopt) = solve(prob0o, solver1; scenario, rng,
         callback = callback_loss(20), maxiters = 400)
     prob1o = HybridProblem(prob0o; ϕg = cpu_ca(ϕ).ϕg, θP = cpu_ca(ϕ).θP)
-     y_pred, θMs_tr = gf(prob1o, xM, xP; scenario)
-    scatterplot(θMs_true[1, :], θMs_tr[1, :])
-    scatterplot(θMs_true[2, :], θMs_tr[2, :])
+     y_pred, θIs_tr = gf(prob1o, xM, xP; scenario)
+    scatterplot(θIs_true[1, :], θIs_tr[1, :])
+    scatterplot(θIs_true[2, :], θIs_tr[2, :])
     prob1o.θP
     scatterplot(vec(y_true), vec(y_pred))
 
-    # still overestimating θMs_tr and θP
+    # still overestimating θIs_tr and θP
 end
 
 () -> begin # with more iterations?
@@ -91,44 +91,44 @@ end
     (; ϕ, resopt) = solve(prob2, solver1; scenario, rng,
         callback = callback_loss(20), maxiters = 600)
     prob2o = HybridProblem(prob2; ϕg = collect(ϕ.ϕg), θP = ϕ.θP)
-     y_pred, θMs_tr = gf(prob2o, xM, xP)
+     y_pred, θIs_tr = gf(prob2o, xM, xP)
     prob2o.θP
 end
 
-() -> begin #----------- fit g to true θMs_tr 
+() -> begin #----------- fit g to true θIs_tr 
     # and fit gf starting from true parameters
     prob = prob0
     g, ϕg0_cpu = get_hybridproblem_MLapplicator(prob; scenario)
     ϕg0 = (:use_Flux ∈ _val_value(scenario)) ? gdev(ϕg0_cpu) : ϕg0_cpu
-    (; transP, transM) = get_hybridproblem_transforms(prob; scenario)
+    (; transP, transI) = get_hybridproblem_transforms(prob; scenario)
 
-    function loss_g(ϕg, x, g, transM; gpu_handler = HVI.default_GPU_DataHandler)
-        ζMs = g(x, ϕg) # predict the log of the parameters
-        ζMs_cpu = gpu_handler(ζMs)
-        θMs_tr = reduce(hcat, map(transM, eachcol(ζMs_cpu))) # transform each column
-        loss = sum(abs2, θMs_tr .- θMs_true)
-        return loss, θMs_tr
+    function loss_g(ϕg, x, g, transI; gpu_handler = HVI.default_GPU_DataHandler)
+        ζIs = g(x, ϕg) # predict the log of the parameters
+        ζIs_cpu = gpu_handler(ζIs)
+        θIs_tr = reduce(hcat, map(transI, eachcol(ζIs_cpu))) # transform each column
+        loss = sum(abs2, θIs_tr .- θIs_true)
+        return loss, θIs_tr
     end
-    loss_g(ϕg0, xM, g, transM)
+    loss_g(ϕg0, xM, g, transI)
 
-    optf = Optimization.OptimizationFunction((ϕg, p) -> loss_g(ϕg, xM, g, transM)[1],
+    optf = Optimization.OptimizationFunction((ϕg, p) -> loss_g(ϕg, xM, g, transI)[1],
         Optimization.AutoZygote())
     optprob = Optimization.OptimizationProblem(optf, ϕg0)
     res = Optimization.solve(
         optprob, Adam(0.015), callback = callback_loss(100), maxiters = 2000)
 
     ϕg_opt1 = res.u
-    l1, θMs_tr = loss_g(ϕg_opt1, xM, g, transM)
-    #scatterplot(θMs_true[1,:], θMs_tr[1,:])
-    scatterplot(θMs_true[2, :], θMs_tr[2, :]) # able to fit θMs_tr[2,:]
+    l1, θIs_tr = loss_g(ϕg_opt1, xM, g, transI)
+    #scatterplot(θIs_true[1,:], θIs_tr[1,:])
+    scatterplot(θIs_true[2, :], θIs_tr[2, :]) # able to fit θIs_tr[2,:]
 
     prob3 = HybridProblem(prob0, ϕg = Array(ϕg_opt1), θP = θP_true)
     solver1 = HybridPointSolver(; alg = Adam(0.01), n_batch = n_site)
     (; ϕ, resopt) = solve(prob3, solver1; scenario, rng,
         callback = callback_loss(50), maxiters = 600)
     prob3o = HybridProblem(prob3; ϕg = cpu_ca(ϕ).ϕg, θP = cpu_ca(ϕ).θP)
-     y_pred, θMs_tr = gf(prob3o, xM, xP; scenario)
-    scatterplot(θMs_true[2, :], θMs_tr[2, :])
+     y_pred, θIs_tr = gf(prob3o, xM, xP; scenario)
+    scatterplot(θIs_true[2, :], θIs_tr[2, :])
     prob3o.θP
     scatterplot(vec(y_true), vec(y_pred))
     scatterplot(vec(y_true), vec(y_o))
@@ -137,7 +137,7 @@ end
     () -> begin # optimized loss is indeed lower than with true parameters
         int_ϕθP = ComponentArrayInterpreter(CA.ComponentVector(
             ϕg = 1:length(prob0.ϕg), θP = prob0.θP))
-        loss_gf = get_loss_gf(prob0.g, prob0.transM, prob0.transP, prob0.f, Float32[], py, int_ϕθP)
+        loss_gf = get_loss_gf(prob0.g, prob0.transI, prob0.transP, prob0.f, Float32[], py, int_ϕθP)
         loss_gf(vcat(prob3.ϕg, prob3.θP), xM, xP, y_o, y_unc, itrain_sites)[1]
         loss_gf(vcat(prob3o.ϕg, prob3o.θP), xM, xP, y_o, y_unc, itrain_sites)[1]
         #
@@ -168,13 +168,13 @@ solver_post = HybridPosteriorSolver(; alg = OptimizationOptimisers.Adam(0.01), n
     prob1o = probo;
     n_sample_pred = 400
     #(; θ, y) = predict_hvi(rng, prob1o, xM, xP; scenario, n_sample_pred);
-    (; y, θsP, θsMs_tr)  = predict_hvi(rng, prob1o; scenario, n_sample_pred, is_inferred=Val(true));
-    (y1, θsP1, θsMs1_tr) = (y, θsP, θsMs_tr);
+    (; y, θsP, θsIs_tr)  = predict_hvi(rng, prob1o; scenario, n_sample_pred, is_inferred=Val(true));
+    (y1, θsP1, θsIs1_tr) = (y, θsP, θsIs_tr);
 
     () -> begin # prediction with fitted parameters  (should be smaller than mean)
-         y_pred2, θMs_tr = gf(prob1o, xM, xP; scenario)
-        scatterplot(θMs_true[1, :], θMs_tr[1, :])
-        scatterplot(θMs_true[2, :], θMs_tr[2, :])
+         y_pred2, θIs_tr = gf(prob1o, xM, xP; scenario)
+        scatterplot(θIs_true[1, :], θIs_tr[1, :])
+        scatterplot(θIs_true[2, :], θIs_tr[2, :])
         hcat(θP_true, θP) # all parameters overestimated
         histogram(vec(y_pred2) - vec(y_true)) # predicts an unsymmytric distribution
     end
@@ -187,7 +187,7 @@ function fstate_ϕq(state)
     u = state.u |> cpu
     #Main.@infiltrate_main
     uc = interpreters.ϕg_ϕq(u)
-    uc.ϕq.ρsM
+    uc.ϕq.ρsI
 end
 n_epoch = 100
 #n_epoch = 400
@@ -221,9 +221,9 @@ end
     prob2o_indep = tmp["prob2o"]
     # test predicting correct obs-uncertainty of predictive posterior
     n_sample_pred = 400
-    (; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o_indep; scenario = scenario_indep, n_sample_pred);
-    (y2_indep, θsP2_indep, θsMs2_tr_indep) = (y, θsP, θsMs_tr);
-    #θsMs2_tr_indep .- θsMs2_tr
+    (; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o_indep; scenario = scenario_indep, n_sample_pred);
+    (y2_indep, θsP2_indep, θsIs2_tr_indep) = (y, θsP, θsIs_tr);
+    #θsIs2_tr_indep .- θsIs2_tr
     #(θ2_indep, y2_indep) = (θ2, y2)  # workaround to use covarK2 when loading failed
     #
     scenario_neglect_cor = Val((HVI._val_value(scenario)..., :neglect_cor))
@@ -233,8 +233,8 @@ end
     prob2o_neglect_cor = tmp["prob2o"]
     # test predicting correct obs-uncertainty of predictive posterior
     n_sample_pred = 400
-    (; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o_neglect_cor; scenario = scenario_neglect_cor, n_sample_pred);
-    (y2_neglect_cor, θsP2_neglect_cor, θsMs2_tr_neglect_cor) = (y, θsP, θsMs_tr);
+    (; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o_neglect_cor; scenario = scenario_neglect_cor, n_sample_pred);
+    (y2_neglect_cor, θsP2_neglect_cor, θsIs2_tr_neglect_cor) = (y, θsP, θsIs_tr);
     #
     scenario_K1global = Val((HVI._val_value(scenario)..., :K1global))
     fname_probos_K1global = "intermediate/probos800_$(last(HVI._val_value(scenario_K1global))).jld2"
@@ -243,8 +243,8 @@ end
     prob2o_K1global = tmp["prob2o"]
     # test predicting correct obs-uncertainty of predictive posterior
     n_sample_pred = 400
-    (; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o_K1global; scenario = scenario_K1global, n_sample_pred);
-    (y2_K1global, θsP2_K1global, θsMs2_tr_K1global) = (y, θsP, θsMs_tr);
+    (; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o_K1global; scenario = scenario_K1global, n_sample_pred);
+    (y2_K1global, θsP2_K1global, θsIs2_tr_K1global) = (y, θsP, θsIs_tr);
 end
 
 () -> begin # optimize using LUX
@@ -254,7 +254,7 @@ end
         Lux.Dense(n_covar => n_covar * 4, tanh),
         Lux.Dense(n_covar * 4 => n_covar * 4, logistic),
         # dense layer without bias that maps to n outputs and `identity` activation
-        Lux.Dense(n_covar * 4 => n_θM, identity, use_bias = false)
+        Lux.Dense(n_covar * 4 => n_θI, identity, use_bias = false)
     )
     ps, st = Lux.setup(Random.default_rng(), g_lux)
     ps_ca = CA.ComponentArray(ps) |> gpu
@@ -270,19 +270,19 @@ end
 end
 
 ζ_VIc = interpreters.ϕg_ϕq(resopt.u |> Flux.cpu)
-#ζMs_VI = g_flux(xM_gpu, ζ_VIc.ϕg |> Flux.gpu) |> Flux.cpu
+#ζIs_VI = g_flux(xM_gpu, ζ_VIc.ϕg |> Flux.gpu) |> Flux.cpu
 ϕunc_VI = interpreters.ϕq(ζ_VIc.ϕq)
-ϕunc_VI.ρsM
+ϕunc_VI.ρsI
 exp.(ϕunc_VI.logσ2_ζP)
-exp.(ϕunc_VI.coef_logσ2_ζMs[1, :])
+exp.(ϕunc_VI.coef_logσ2_ζIs[1, :])
 
 # test predicting correct obs-uncertainty of predictive posterior
 n_sample_pred = 400
-(; y, θsP, θsMs_tr) = predict_hvi(rng, prob2o; scenario, n_sample_pred);
-(y2, θsP2, θsMs2_tr) = (y, θsP, θsMs_tr);
+(; y, θsP, θsIs_tr) = predict_hvi(rng, prob2o; scenario, n_sample_pred);
+(y2, θsP2, θsIs2_tr) = (y, θsP, θsIs_tr);
 
 size(y) # n_obs x n_site, n_sample_pred
-size(θsMs_tr)  # n_site x n_θM x n_sample
+size(θsIs_tr)  # n_site x n_θI x n_sample
 σ_o_post = dropdims(std(y; dims = 3), dims = 3);
 σ_o = exp.(y_unc[:, 1] / 2)
 
@@ -297,21 +297,21 @@ plt = scatterplot(vec(y_true), vec(mean_y_pred));
 lineplot!(plt, 0, 2)
 mean(mean_y_pred - y_true) # still ok
 
-mean_θMs = CA.ComponentArray(mean(θsMs_tr; dims = 3)[:,:,1], CA.getaxes(θMs_true'))
-plt = scatterplot(θMs_true'[:,1], mean_θMs[:,1]);
+mean_θIs = CA.ComponentArray(mean(θsIs_tr; dims = 3)[:,:,1], CA.getaxes(θIs_true'))
+plt = scatterplot(θIs_true'[:,1], mean_θIs[:,1]);
 lineplot!(plt, 0, 1)
-plt = scatterplot(θMs_true'[:,2], mean_θMs[:,2])
+plt = scatterplot(θIs_true'[:,2], mean_θIs[:,2])
 histogram(θsP)
-#scatter(fig[1,1], CA.getdata(θMs_true[1, :]), CA.getdata(mean_θ.Ms[1, :])); ablines!(fig[1,1], 0, 1)
+#scatter(fig[1,1], CA.getdata(θIs_true[1, :]), CA.getdata(mean_θ.Ms[1, :])); ablines!(fig[1,1], 0, 1)
 #@usingany AlgebraOfGraphices
 #fig = Figure()
-#draw!(fig, data(DataFrame(x=CA.getdata(θMs_true[1, :]), y = CA.getdata(mean_θ.Ms[1, :]))) * mapping(:x, :y) * visual(Scatter))
+#draw!(fig, data(DataFrame(x=CA.getdata(θIs_true[1, :]), y = CA.getdata(mean_θ.Ms[1, :]))) * mapping(:x, :y) * visual(Scatter))
 #lineplot!(plt, 0, 1)
-#plt = scatterplot(θMs_true[1, :], mean_θ.Ms[1, :] - θMs_true[1, :])
-#plt = scatterplot(θMs_true[2, :], mean_θ.Ms[2, :] - θMs_true[2, :])
-#plt = scatterplot(mean_θ.Ms[2, :] - θMs_true[2, :], mean_θ.Ms[1, :] - θMs_true[1, :])
+#plt = scatterplot(θIs_true[1, :], mean_θ.Ms[1, :] - θIs_true[1, :])
+#plt = scatterplot(θIs_true[2, :], mean_θ.Ms[2, :] - θIs_true[2, :])
+#plt = scatterplot(mean_θ.Ms[2, :] - θIs_true[2, :], mean_θ.Ms[1, :] - θIs_true[1, :])
 # mode_θ = map(mode, eachrow(θ))
-# plt = scatterplot(θMs_true[1, :], mode_θ.Ms[1, :]); lineplot!(plt, 0, 1)
+# plt = scatterplot(θIs_true[1, :], mode_θ.Ms[1, :]); lineplot!(plt, 0, 1)
 
 () -> begin # compare elbo components for mean-constrained unconstrained
     # solver_MC = HybridPosteriorSolver(; alg = Adam(0.01), n_batch = 30, n_MC = 300)
@@ -354,19 +354,19 @@ end
 () -> begin # look at distribution of parameters, predictions, and likelihood and elob at one site
     # compare prob1o (with constraining theta to be near original mean) to unconstrained HVI
     function predict_site(probo, i_site)
-        (; y, θsP, θsMs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred)
+        (; y, θsP, θsIs_tr, entropy_ζ) = predict_hvi(rng, probo; scenario, n_sample_pred)
         y_site = y[:, i_site, :]
-        θMs_i = CA.ComponentArray(θsMs_tr[i_site,:,:], (CA.getaxes(θMs_true)[1], CA.FlatAxis()))
-        r1s = θMs_i[:r1,:]
-        # K1s = map(x -> x[2], θMs_i)
+        θIs_i = CA.ComponentArray(θsIs_tr[i_site,:,:], (CA.getaxes(θIs_true)[1], CA.FlatAxis()))
+        r1s = θIs_i[:r1,:]
+        # K1s = map(x -> x[2], θIs_i)
         # invt = map(Bijectors.inverse, get_hybridproblem_transforms(probo; scenario))
         # θPs = θ[:P,:]
         # ζPs = invt.transP.(θPs)
-        # ζMs = invt.transM.(θMs_i)
+        # ζIs = invt.transI.(θIs_i)
         # pbm_spec = get_hybridproblem_PBModelSpec(probo; scenario)
         # _f = TODO
-        # y_site = map(eachcol(θPs), θMs_i) do θP, θM
-        #       y = _f(θP, reshape(θM, (length(θM), 1)), xP[[i_site]])
+        # y_site = map(eachcol(θPs), θIs_i) do θP, θI
+        #       y = _f(θP, reshape(θI, (length(θI), 1)), xP[[i_site]])
         #     y[:,1]
         # end |> stack
         nLs = get_hybridproblem_neg_logden_obs(
@@ -390,7 +390,7 @@ end
     df = DataFrame(r1 = vcat(r1s, r1sc),
         scenario = vcat(fill.(["unconstrained", "meanθ"], n_sample_pred)...))
     plt = data(df) * mapping(:r1, color = :scenario => "Scenario") * aog.density()
-    plth = mapping([θMs_true[:r1, 1]]) * visual(VLines; linestyle = :dash)
+    plth = mapping([θIs_true[:r1, 1]]) * visual(VLines; linestyle = :dash)
     fig = Figure(; size = (640, 480))
     fig = Figure(; size = (320, 240))
     gp = fig[1, 1]
@@ -431,8 +431,8 @@ end
     save("tmp.svg", fig)
 end
 
-() -> begin # look at θP, θM1 of first site
-    θPM = vcat(θP_true, θMs_true[:, 1])
+() -> begin # look at θP, θI1 of first site
+    θPM = vcat(θP_true, θIs_true[:, 1])
     intm = ComponentArrayInterpreter(θPM, (n_sample_pred,))
     θ1c = intm(θ[1:length(θPM), :])
     θPM
@@ -442,7 +442,7 @@ end
     histogram((θ1c[:K1, :]))
     # overestimates r1 and underestimates K1
     # all parameters estimated to high (true not in cf bounds)
-    scatterplot(θ1c[:r1, :], θ1c[:K1, :])  # r1 and K1 strongly correlated (from θM)
+    scatterplot(θ1c[:r1, :], θ1c[:K1, :])  # r1 and K1 strongly correlated (from θI)
     scatterplot(θ1c[:r0, :], θ1c[:K2, :])  # r0 and K also correlated (from θP)
     scatterplot(θ1c[:r0, :], θ1c[:K1, :])  # no correlation (modeled independent)
 end
@@ -458,74 +458,74 @@ prior_ζn = (n) -> MvNormal(fill(prior_ζ.μ, n), PDiagMat(fill(abs2(prior_ζ.σ
 prior_ζn(3)
 prob = HybridProblem(prob0o);
 
-(; θM, θP) = get_hybridproblem_par_templates(prob; scenario)
-n_θM, n_θP = length.((θM, θP))
+(; θI, θP) = get_hybridproblem_par_templates(prob; scenario)
+n_θI, n_θP = length.((θI, θP))
 pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
 f = TODO
 
-@model function fsites(y, ::Type{T} = Float64; f, n_θP, n_θM, σ_o) where {T}
+@model function fsites(y, ::Type{T} = Float64; f, n_θP, n_θI, σ_o) where {T}
     n_obs, n_site = size(y)
     prior_ζP = prior_ζn(n_θP)
-    prior_ζM_sites = fill(prior_ζn(n_site), n_θM)
+    prior_ζI_sites = fill(prior_ζn(n_site), n_θI)
     ζP ~ prior_ζP #MvNormal(n_θP, 10.0)
     # CAUTION: order of vectorizing matrix depends on order of ~
     # need to assign each variable in first site first, then second site, ...
     #   need to construct different MvNormal prior if std differs by variable
     # or need to take care when extracting samples and when constructing chains
-    ζMs = Matrix{T}(undef, n_θM, n_site)
-    # the first loop vectorizes θMs_tr by columns but is much slower
+    ζIs = Matrix{T}(undef, n_θI, n_site)
+    # the first loop vectorizes θIs_tr by columns but is much slower
     # for i_site in 1:n_site
-    #     ζMs[:, i_site] ~ prior_ζn(n_θM) #MvNormal(n_site, 10.0)
+    #     ζIs[:, i_site] ~ prior_ζn(n_θI) #MvNormal(n_site, 10.0)
     # end
-    # this loop is faster, but vectorizes θMs_tr by rows in parameter vector
-    for i_par in 1:n_θM
-        ζMs[i_par, :] ~ prior_ζM_sites[i_par]
+    # this loop is faster, but vectorizes θIs_tr by rows in parameter vector
+    for i_par in 1:n_θI
+        ζIs[i_par, :] ~ prior_ζI_sites[i_par]
     end
     # assume σ_o known, see f_MM
     #σ_o ~ truncated(Normal(0, 1); lower=0)
     #TODO specify with transPM
     # @show ζP
     # Main.@infiltrate_main # step to second time 
-    y_pred = f(exp.(ζP), exp.(ζMs)', xP)[2] # first is global
+    y_pred = f(exp.(ζP), exp.(ζIs)', xP)[2] # first is global
     for i_obs in 1:n_obs
         y[i_obs, :] ~ MvNormal(y_pred[i_obs, :], σ_o[i_obs]) # single value σ instead of variance
     end
     #Main.@infiltrate_main # step to second time 
-    # θMs_MCc[:,:,1] # checking row- or column-order of θMs_tr
-    # exp.(ζMs)
+    # θIs_MCc[:,:,1] # checking row- or column-order of θIs_tr
+    # exp.(ζIs)
     y_pred
 end
 
-model = fsites(y_o; f = prob0.f_allsites, n_θP, n_θM, σ_o)
+model = fsites(y_o; f = prob0.f_allsites, n_θP, n_θI, σ_o)
 
 # setup transformers and interpreters for forward prediction
 cor_ends = get_hybridproblem_cor_ends(prob; scenario)
 g, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
 ϕunc0 = get_hybridproblem_ϕq(prob; scenario)
-(; transP, transM) = get_hybridproblem_transforms(prob; scenario)
+(; transP, transI) = get_hybridproblem_transforms(prob; scenario)
 hpints = HybridProblemInterpreters(prob; scenario)
 (; ϕ, transPMs_batch, interpreters, get_transPMs, get_ca_int_PMs) = HVI.init_hybrid_params(
-    θP, θM, cor_ends, ϕg0, hpints; transP, transM, ϕunc0);
+    θP, θI, cor_ends, ϕg0, hpints; transP, transI, ϕunc0);
 
 intm_PMs_gen = get_int_PMs_site(hpints);
 #intm_PMs_gen = get_ca_int_PMs(100);
 #trans_PMs_gen = get_transPMs(n_site);
-trans_Ms_gen = StackedArray(transM, n_site)
+trans_Ms_gen = StackedArray(transI, n_site)
 
 #trans_PMs_gen = get_transPMs(100);
 
 """
-ζMs in chain are all first parameter, all second parameters, ...
-while ζMsin HVI and f are columns for each site, need to transform, back and forth
+ζIs in chain are all first parameter, all second parameters, ...
+while ζIsin HVI and f are columns for each site, need to transform, back and forth
 """
 transposeMs = (ζ, intm_PMs, back=false) -> begin
     ζc = intm_PMs(ζ)
     Ms = back ? reshape(ζc.Ms, reverse(size(ζc.Ms))) : ζc.Ms
     ζct = vcat(CA.getdata(ζc.P), vec(CA.getdata(Ms)'))
 end
-# θ_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θMs_true)));
+# θ_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θIs_true)));
 # ζ_true = log.(θ_true);
-θ0_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θMs_true'))); # note the transpose
+θ0_true = vcat(CA.getdata(θP_true), vec(CA.getdata(θIs_true'))); # note the transpose
 ζ0_true = log.(θ0_true);
 #transposeMs(θ0_true, intm_PMs_gen, true) == θ_true
 
@@ -556,8 +556,8 @@ end
     fname_K1global = "intermediate/doubleMM_chain_zeta_K1global.jld2"
     chain_K1global = load(fname_K1global, "chain"; iotype = IOStream);
     ζsP_hmc_K1global = Array(chain_K1global)[:,1:n_θP]'
-    ζsMst_hmc_K1global = reshape(Array(chain_K1global)[:,(n_θP+1) : end], n_sample_NUTS, n_site, n_θM)
-    ζsMs_hmc_K1global = permutedims(ζsMst_hmc_K1global, (2,3,1))
+    ζsIst_hmc_K1global = reshape(Array(chain_K1global)[:,(n_θP+1) : end], n_sample_NUTS, n_site, n_θI)
+    ζsIs_hmc_K1global = permutedims(ζsIst_hmc_K1global, (2,3,1))
 end
 
 #ζi = first(eachrow(Array(chain)))
@@ -567,23 +567,23 @@ error("adapt to new Applicator for single sites but multiple MC")
 # f_allsites = create_nsite_applicator(f, n_site)
 #ζs = mapreduce(ζi -> transposeMs(ζi, intm_PMs_gen, true), hcat, eachrow(Array(chain)));
 ζsP = Array(chain)[:,1:n_θP]'
-ζsMs = reshape(Array(chain)[:,(n_θP+1) : end], n_sample_NUTS, n_site, n_θM)
+ζsIs = reshape(Array(chain)[:,(n_θP+1) : end], n_sample_NUTS, n_site, n_θI)
 # need to reshape according to generate_ζ, with columns of parameters
-ζsMs_tr = permutedims(ζsMs, (2,3,1))
-ζsMs_tr[:,:,1]  # first sample: n_site x n_par
-ζsMs_tr[:,1,:]  # first parameter n_site x n_sample 
+ζsIs_tr = permutedims(ζsIs, (2,3,1))
+ζsIs_tr[:,:,1]  # first sample: n_site x n_par
+ζsIs_tr[:,1,:]  # first parameter n_site x n_sample 
 
 trans_mP=StackedArray(transP, size(ζsP, 2))
-trans_mMs=StackedArray(transM, size(ζsMs_tr, 1) * size(ζsMs_tr, 3))
-θsP, θsMs_tr = transform_ζs(ζsP, ζsMs_tr; trans_mP, trans_mMs)
-y = f(θsP, θsMs_tr, f, xP) 
-#(; y, θsP, θsMs_tr) = HVI.apply_f_trans(ζsP, ζsMs, f_allsites, xP; transP, transM);
-(y_hmc, θsP_hmc, θsMs_hmc) = (; y, θsP, θsMs_tr);
+trans_mMs=StackedArray(transI, size(ζsIs_tr, 1) * size(ζsIs_tr, 3))
+θsP, θsIs_tr = transform_ζs(ζsP, ζsIs_tr; trans_mP, trans_mMs)
+y = f(θsP, θsIs_tr, f, xP) 
+#(; y, θsP, θsIs_tr) = HVI.apply_f_trans(ζsP, ζsIs, f_allsites, xP; transP, transI);
+(y_hmc, θsP_hmc, θsIs_hmc) = (; y, θsP, θsIs_tr);
 
     
 () -> begin # check that the model predicts the same as HVI-code
     _parnames = Symbol.(vcat([
-        "ζP[1]"], ["ζMs[1, :][$i]" for i in 1:n_site], ["ζMs[2, :][$i]" for i in 1:n_site]))
+        "ζP[1]"], ["ζIs[1, :][$i]" for i in 1:n_site], ["ζIs[2, :][$i]" for i in 1:n_site]))
     #chain0 = Chains(transposeMs(ζ_true, intm_PMs_gen)', _parnames);
     chain0 = Chains(ζ0_true', _parnames); # transpose here only for chain array
     y0inv = generated_quantities(model, chain0)[1, 1]
@@ -594,7 +594,7 @@ end
 
 () -> begin # plot chain
     #@usingany FigureHelpers, CairoMakie
-    # θP and first θMs_tr 
+    # θP and first θIs_tr 
     ch = chain[:,vcat(1:n_θP, n_θP+1, n_θP+n_site+1),:];
     fig = plot_chn(ch)
     save("tmp.svg", fig)
@@ -617,11 +617,11 @@ describe(pdf.(Ref(prior_ζ), ζsP[1, :]))  # only small differences
 pdf(prior_ζ, log(θP_true[1]))
 
 mean_θP = CA.ComponentArray(mean(θsP; dims = 2)[:, 1], CA.getaxes(θP_true))
-mean_θMs = CA.ComponentArray(mean(θsMs_tr; dims = 3)[:,:, 1], CA.getaxes(θMs_true'))
+mean_θIs = CA.ComponentArray(mean(θsIs_tr; dims = 3)[:,:, 1], CA.getaxes(θIs_true'))
 histogram(θsP .- θP_true)  # all overestimated ? 
-plt = scatterplot(θMs_true'[:,1], mean_θMs[:,1]);
+plt = scatterplot(θIs_true'[:,1], mean_θIs[:,1]);
 lineplot!(plt, 0, 1)
-plt = scatterplot(θMs_true'[:,2], mean_θMs[:,2]);
+plt = scatterplot(θIs_true'[:,2], mean_θIs[:,2]);
 lineplot!(plt, 0, 1)
 
 #------------------ compare HVI vs HMC sample
@@ -658,11 +658,11 @@ lineplot!(plt, 0, 1)
     ζsP_hvi_neglect_cor = log.(θsP2_neglect_cor) 
     ζsP_hvi_K1global = log.(θsP2_K1global) 
     ζsP_hmc = log.(θsP_hmc)
-    ζsMs_hvi = log.(θsMs2_tr)
-    ζsMs_hvi_indep = log.(θsMs2_tr_indep) 
-    ζsMs_hvi_neglect_cor = log.(θsMs2_tr_neglect_cor) 
-    ζsMs_hvi_K1global = log.(θsMs2_tr_K1global) 
-    ζsMs_hmc = log.(θsMs_hmc)
+    ζsIs_hvi = log.(θsIs2_tr)
+    ζsIs_hvi_indep = log.(θsIs2_tr_indep) 
+    ζsIs_hvi_neglect_cor = log.(θsIs2_tr_neglect_cor) 
+    ζsIs_hvi_K1global = log.(θsIs2_tr_K1global) 
+    ζsIs_hmc = log.(θsIs_hmc)
     # int_pms = interpreters.PMs
     # par_pos = int_pms(1:length(int_pms))
     #itrain_sites = 1:10
@@ -687,15 +687,15 @@ lineplot!(plt, 0, 1)
         )
     end 
     dfMs = mapreduce(vcat, itrain_sites) do i_site 
-        mapreduce(vcat, axes(θM,1)) do i_par
+        mapreduce(vcat, axes(θI,1)) do i_par
             #pos = par_pos.Ms[i_par, i_site]
             DataFrame(
                 value = vcat(
-                    ζsMs_hvi[i_site,i_par,:], 
-                    ζsMs_hmc[i_site,i_par,:], 
-                    ζsMs_hvi_indep[i_site,i_par,:],
-                    ζsMs_hvi_neglect_cor[i_site,i_par,:],),
-                variable = lower_lastdigits.(keys(θM)[i_par]),
+                    ζsIs_hvi[i_site,i_par,:], 
+                    ζsIs_hmc[i_site,i_par,:], 
+                    ζsIs_hvi_indep[i_site,i_par,:],
+                    ζsIs_hvi_neglect_cor[i_site,i_par,:],),
+                variable = lower_lastdigits.(keys(θI)[i_par]),
                 site = "site $(i_site)",
                 Method = scen
             )
@@ -712,10 +712,10 @@ lineplot!(plt, 0, 1)
             )
         end,
         mapreduce(vcat, itrain_sites) do i_site 
-            mapreduce(vcat, axes(θM,1)) do i_par
+            mapreduce(vcat, axes(θI,1)) do i_par
                 DataFrame(
-                    value = ζMs_true[i_par, i_site],
-                    variable = lower_lastdigits.(keys(θM)[i_par]),
+                    value = ζIs_true[i_par, i_site],
+                    variable = lower_lastdigits.(keys(θI)[i_par]),
                     site = "site $(i_site)",
                     Method = :true
                 )
@@ -726,7 +726,7 @@ lineplot!(plt, 0, 1)
     plot_par_densities = (dfs; makie_config = makie_config) -> begin
         plt = (data(dfs) * mapping(:value=> (x -> x ) => "", color=:Method) * AlgebraOfGraphics.density(datalimits=extrema) +
             data(df_true) * mapping(:value => "") * visual(VLines; color=:blue, linestyle=:dash)) * 
-            mapping(col=:variable => sorter(lower_lastdigits.(vcat(keys(θP)..., keys(θM)...))), 
+            mapping(col=:variable => sorter(lower_lastdigits.(vcat(keys(θP)..., keys(θI)...))), 
                 row = (:site => nonnumeric)) 
             #mapping(col=:variable, row = (:site => nonnumeric)) 
         #fig = Figure(size = get_fig_size(makie_config, xfac=1, width2height = 1/2)); # 10 sites
@@ -840,16 +840,16 @@ Compute standard deviation and correlation for predicted parameters on unconstra
 
 ## Arguments
 _ζsP: n_P x n_pred matrix of draws of predicted cross-sites parameters
-_ζsMs: n_site x n_M x n_pred of draws of predicted physical parameters
+_ζsIs: n_site x n_M x n_pred of draws of predicted physical parameters
 
 returns sdP (n_P), sdMs (n_site x n_M), cor_PMs n_P + (n_M * length(itrain_sites)) square matrix
 """
-function compute_sd_cor_PMs(_ζsP, _ζsMs; i_sites_inspect = [1,2,3])
+function compute_sd_cor_PMs(_ζsP, _ζsIs; i_sites_inspect = [1,2,3])
     mP = mean(_ζsP; dims=2)
     residP = _ζsP .- mP
     sdP = vec(std(residP; dims=2))
-    mMs = mean(_ζsMs; dims=3)[:,:,1]
-    residMs = _ζsMs .- mMs
+    mMs = mean(_ζsIs; dims=3)[:,:,1]
+    residMs = _ζsIs .- mMs
     sdMs = std(residMs; dims=3)[:,:,1]
     residMst = permutedims(residMs[i_sites_inspect,:,:], (2,1,3)) # n_M x n_site x n_pred
     residPMst = vcat(residP, 
@@ -876,18 +876,18 @@ end
 () -> begin # inspect correlation of residuals
     # get true 
     i_sites_inspect = [1,2,3]
-    sdP_hmc, sdMs_hmc, corPMs_hmc = compute_sd_cor_PMs(ζsP_hmc, ζsMs_hmc; i_sites_inspect)
-    sdP_hvi, sdMs_hvi, corPMs_hvi = compute_sd_cor_PMs(ζsP_hvi, ζsMs_hvi; i_sites_inspect)
+    sdP_hmc, sdMs_hmc, corPMs_hmc = compute_sd_cor_PMs(ζsP_hmc, ζsIs_hmc; i_sites_inspect)
+    sdP_hvi, sdMs_hvi, corPMs_hvi = compute_sd_cor_PMs(ζsP_hvi, ζsIs_hvi; i_sites_inspect)
     sdP_hvi_indep, sdMs_hvi_indep, corPMs_hvi_indep = compute_sd_cor_PMs(
-        ζsP_hvi_indep, ζsMs_hvi_indep; i_sites_inspect)
+        ζsP_hvi_indep, ζsIs_hvi_indep; i_sites_inspect)
     sdP_hvi_neglect_cor, sdMs_hvi_neglect_cor, corPMs_hvi_neglect_cor = compute_sd_cor_PMs(
-        ζsP_hvi_neglect_cor, ζsMs_hvi_neglect_cor; i_sites_inspect)
+        ζsP_hvi_neglect_cor, ζsIs_hvi_neglect_cor; i_sites_inspect)
     sdP_hvi_K1global, sdMs_hvi_K1global, corPMs_hvi_K1global = compute_sd_cor_PMs(
-        ζsP_hvi_K1global, ζsMs_hvi_K1global; i_sites_inspect)
+        ζsP_hvi_K1global, ζsIs_hvi_K1global; i_sites_inspect)
     sdP_hmc_K1global, sdMs_hmc_K1global, corPMs_hmc_K1global = compute_sd_cor_PMs(
-        ζsP_hmc_K1global, ζsMs_hmc_K1global; i_sites_inspect)
+        ζsP_hmc_K1global, ζsIs_hmc_K1global; i_sites_inspect)
     # no correlations of K2(global) ML parameters in inversion?
-    par_names = vcat(["global $k" for k in keys(θP)], vec(["site $i $k" for k in keys(θM), i in i_sites_inspect]))
+    par_names = vcat(["global $k" for k in keys(θP)], vec(["site $i $k" for k in keys(θI), i in i_sites_inspect]))
     par_names_globalK1 = vcat(["global K1" for k in keys(θP)], vec(["site $i $k" for k in (:r1, :K2), i in i_sites_inspect]))
     fig = draw_cor_fig(corPMs_hmc, "Hamiltonian Monte Carlo posterior"; makie_config, par_names)
     save_with_config("intermediate/cor_hmc_$(last(HVI._val_value(scenario)))", fig; makie_config)
@@ -903,22 +903,22 @@ end
     save_with_config("intermediate/cor_hmc_K1global_$(last(HVI._val_value(scenario)))", fig; makie_config)
 
 
-    df_sd = reduce(vcat, map(axes(θM,1)) do i_par 
+    df_sd = reduce(vcat, map(axes(θI,1)) do i_par 
         vcat(DataFrame(
         Method = :hmc,
-        par = lower_lastdigits.(keys(θM)[i_par]),
+        par = lower_lastdigits.(keys(θI)[i_par]),
         sd = sdMs_hmc[:,i_par],
-        value = ζMs_true'[:,i_par],
+        value = ζIs_true'[:,i_par],
     ), DataFrame(
         Method = :hvi,
-        par = lower_lastdigits.(keys(θM)[i_par]),
+        par = lower_lastdigits.(keys(θI)[i_par]),
         sd = sdMs_hvi[:,i_par],
-        value = ζMs_true'[:,i_par],
+        value = ζIs_true'[:,i_par],
     ), DataFrame(
         Method = :neglect_cor,
-        par = lower_lastdigits.(keys(θM)[i_par]),
+        par = lower_lastdigits.(keys(θI)[i_par]),
         sd = sdMs_hvi_neglect_cor[:,i_par],
-        value = ζMs_true'[:,i_par],
+        value = ζIs_true'[:,i_par],
     ),)
     end)
     plt = data(df_sd) * mapping(color=:Method=>"", row=:par) * 
@@ -952,54 +952,54 @@ end
     prior_θn(3)
     prob = HybridProblem(prob0o);
 
-    (; θM, θP) = get_hybridproblem_par_templates(prob; scenario)
-    n_θM, n_θP = length.((θM, θP))
+    (; θI, θP) = get_hybridproblem_par_templates(prob; scenario)
+    n_θI, n_θP = length.((θI, θP))
     pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
     f = TODO
 
     @model function fsites_uc(
-            y, ::Type{T} = Float64; f, n_θP, n_θM, σ_o, n_obs = length(σ_o)) where {T}
+            y, ::Type{T} = Float64; f, n_θP, n_θI, σ_o, n_obs = length(σ_o)) where {T}
         n_obs, n_site = size(y)
         prior_θP = prior_θn(n_θP)
-        prior_θM_sites = fill(prior_θn(n_site), n_θM)
+        prior_θI_sites = fill(prior_θn(n_site), n_θI)
         θP ~ prior_θP #MvNormal(n_θP, 10.0)
         # CAUTION: order of vectorizing matrix depends on order of ~
         # need to assign each variable in first site first, then second site, ...
         #   need to construct different MvNormal prior if std differs by variable
         # or need to take care when extracting samples or specifying initial conditions
-        θMs = Matrix{T}(undef, n_θM, n_site)
-        # the first loop vectorizes θMs by columns but is much slower
+        θIs = Matrix{T}(undef, n_θI, n_site)
+        # the first loop vectorizes θIs by columns but is much slower
         # for i_site in 1:n_site
-        #     ζMs[:, i_site] ~ prior_ζn(n_θM) #MvNormal(n_site, 10.0)
+        #     ζIs[:, i_site] ~ prior_ζn(n_θI) #MvNormal(n_site, 10.0)
         # end
-        # this loop is faster, but vectorizes θMs by rows in parameter vector
-        for i_par in 1:n_θM
-            θMs[i_par, :] ~ prior_θM_sites[i_par]
+        # this loop is faster, but vectorizes θIs by rows in parameter vector
+        for i_par in 1:n_θI
+            θIs[i_par, :] ~ prior_θI_sites[i_par]
         end
         # this fills in rows first, but is also slower- why?    
-        #ζMs[:] ~ prior_ζn(n_θM * n_site) 
+        #ζIs[:] ~ prior_ζn(n_θI * n_site) 
         # assume σ_o known, see f_MM
         #σ_o ~ truncated(Normal(0, 1); lower=0)
-        y_pred = f(θP, θMs', xP)[2] # first is global return
+        y_pred = f(θP, θIs', xP)[2] # first is global return
         #i_obs = 1
         for i_obs in 1:n_obs
             #pdf(MvNormal(y_pred[i_obs,:], σ_o[i_obs]),y[i_obs,:])
             y[i_obs, :] ~ MvNormal(y_pred[i_obs, :], σ_o[i_obs]) # single value σ instead of variance
         end
         #Main.@infiltrate_main # step to second time 
-        # θMs_MCc[:,:,1] # checking row- or column-order of θMs
-        # exp.(ζMs)
+        # θIs_MCc[:,:,1] # checking row- or column-order of θIs
+        # exp.(ζIs)
         y_pred
     end
-    model_uc = fsites_uc(y_o; f, n_θP, n_θM, σ_o)
+    model_uc = fsites_uc(y_o; f, n_θP, n_θI, σ_o)
 
     () -> begin # check that the model predicts the same as HVI-code
         _parnames = Symbol.(vcat([
-            "θP[1]"], ["θMs[1, :][$i]" for i in 1:n_site], ["θMs[2, :][$i]" for i in 1:n_site]))
+            "θP[1]"], ["θIs[1, :][$i]" for i in 1:n_site], ["θIs[2, :][$i]" for i in 1:n_site]))
         #chain0 = Chains(transposeMs(ζ_true, intm_PMs_gen)', _parnames);
         chain0 = Chains(θ0_true', _parnames); # transpose here only for chain array
         y0inv = generated_quantities(model_uc, chain0)[1, 1]
-        y0pred = f(θP_true,  θMs_true, xP)[2]
+        y0pred = f(θP_true,  θIs_true, xP)[2]
         y0pred .- y_true 
         y0inv .- y_true
     end
@@ -1044,9 +1044,9 @@ end
 
     mean_θ = CA.ComponentVector(mean(CA.getdata(θ); dims = 2)[:, 1], CA.getaxes(θ[:, 1])[1])
     histogram(θ[:P, :] .- θP_true)  # all overestimated ? 
-    plt = scatterplot(θMs_true[1, :], mean_θ.Ms[1, :]);
+    plt = scatterplot(θIs_true[1, :], mean_θ.Ms[1, :]);
     lineplot!(plt, 0, 1)
-    plt = scatterplot(θMs_true[2, :], mean_θ.Ms[2, :]);
+    plt = scatterplot(θIs_true[2, :], mean_θ.Ms[2, :]);
     lineplot!(plt, 0, 1)
 end  # depr DEMC constrained scale
 
@@ -1056,25 +1056,25 @@ end  # depr DEMC constrained scale
 mean_ζP_MC = mapslices(mean, CA.getdata(ζP_MCc), dims = 2)[:, 1]
 var_ζP_MC = map(x -> var(x; corrected = false), eachrow(ζP_MCc))
 
-mean_ζMs_MC = mapslices(mean, CA.getdata(ζMs_MCc), dims = 3)[:, :, 1]
-var_ζMs_MC = mapslices(x -> var(x; corrected = false), CA.getdata(ζMs_MCc), dims = 3)[
+mean_ζIs_MC = mapslices(mean, CA.getdata(ζIs_MCc), dims = 3)[:, :, 1]
+var_ζIs_MC = mapslices(x -> var(x; corrected = false), CA.getdata(ζIs_MCc), dims = 3)[
     :, :, 1]
 
 hcat(log.(θP_true), mean_ζP_MC)
 
-scatterplot(vec(log.(θMs_true)), vec(mean_ζMs_MC))
-cor(vec(log.(θMs_true)), vec(mean_ζMs_MC))
+scatterplot(vec(log.(θIs_true)), vec(mean_ζIs_MC))
+cor(vec(log.(θIs_true)), vec(mean_ζIs_MC))
 
-scatterplot(mean_ζMs_MC[1, :], log.(var_ζMs_MC[1, :]))
-scatterplot(mean_ζMs_MC[2, :], log.(var_ζMs_MC[2, :]))
+scatterplot(mean_ζIs_MC[1, :], log.(var_ζIs_MC[1, :]))
+scatterplot(mean_ζIs_MC[2, :], log.(var_ζIs_MC[2, :]))
 
 # predictive posterior uncertainty
 # θ = first(eachcol(θs_MC))
 y_pred = stack(map(eachcol(θs_MC)) do θ
     θc = int_θPMs(θ)
-    #θP, θMs = @view(θ[1:n_θP]), reshape(@view(θ[n_θP+1:end, :]), n_θM, :)
-    θP, θMs = θc.θP, θc.θMs
-    y_pred_i = map_f_each_site(f_doubleMM, θMs, θP)
+    #θP, θIs = @view(θ[1:n_θP]), reshape(@view(θ[n_θP+1:end, :]), n_θI, :)
+    θP, θIs = θc.θP, θc.θIs
+    y_pred_i = map_f_each_site(f_doubleMM, θIs, θP)
 end)
 #hcat(y_pred[:,1,1], y_pred_gen[:,1,1])
 
@@ -1095,15 +1095,15 @@ end
 
 # correlation r1 and K1 (original and log scale)
 i_site = 5
-scatterplot(ζMs_MCc[:r1, i_site, :], ζMs_MCc[:K1, i_site, :])
-scatterplot(θMs_MCc[:r1, i_site, :], θMs_MCc[:K1, i_site, :])
+scatterplot(ζIs_MCc[:r1, i_site, :], ζIs_MCc[:K1, i_site, :])
+scatterplot(θIs_MCc[:r1, i_site, :], θIs_MCc[:K1, i_site, :])
 
 # correlation r1 and K2 (physical) (original and log scale)
-scatterplot(ζMs_MCc[:r1, i_site, :], ζP_MCc[:K2, :])
-scatterplot(θMs_MCc[:r1, i_site, :], θPs_MCc[:K2, :])
-cor(ζMs_MCc[:r1, i_site, :], ζP_MCc[:K2, :]) # only weak
+scatterplot(ζIs_MCc[:r1, i_site, :], ζP_MCc[:K2, :])
+scatterplot(θIs_MCc[:r1, i_site, :], θPs_MCc[:K2, :])
+cor(ζIs_MCc[:r1, i_site, :], ζP_MCc[:K2, :]) # only weak
 
-ζPM1_MCc = vcat(θPs_MCc, θMs_MCc[:, i_site, :])
+ζPM1_MCc = vcat(θPs_MCc, θIs_MCc[:, i_site, :])
 cor(CA.getdata(ζPM1_MCc)') # increases with larger σ_o (repeated with changed code)
 
 save_prefious_MCSampling = () -> begin

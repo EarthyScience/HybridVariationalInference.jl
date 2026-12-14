@@ -67,14 +67,14 @@ end
     scenario = Val((:clustered_sites2,:exactML))
     rng = StableRNG(111) # make sure to be the same as when constructing train_dataloader
     train_data = gen_hybridproblem_synthetic(rng, DoubleMM.DoubleMMCase(); scenario);
-    n_site = size(train_data.θMs_true, 2)
+    n_site = size(train_data.θIs_true, 2)
     train_data = (; train_data..., i_sites = 1:n_site)
     n_site, n_batch_orig = get_hybridproblem_n_indiv_train_and_batch(probo; scenario)
     train_dataloader = MLUtils.DataLoader(
         CA.getdata.(values(train_data[(:xM, :xP, :y_o, :y_unc, :i_sites)])), batchsize=n_batch_orig, partial=false, shuffle=true)  
     probo_tut = HybridProblem(prob_tut; train_dataloader)    
     prob_tut.ϕg .= randn(length(prob_tut.ϕg)) # new neutrally initialized ML parameterization
-    prob_tut.ϕq.ρsM .= zero(eltype(prob_tut.ϕq.ρsM)) # new neutrally initialized ML parameterization
+    prob_tut.ϕq.ρsI .= zero(eltype(prob_tut.ϕq.ρsI)) # new neutrally initialized ML parameterization
 
 end
 ```
@@ -87,7 +87,7 @@ n_batch = 80
 scenario = Val((:clustered_sites2,:exactML))
 rng = StableRNG(111) # make sure to be the same as when constructing 
 train_data = gen_hybridproblem_synthetic(rng, DoubleMM.DoubleMMCase(); scenario);
-n_site = size(train_data.θMs_true, 2)
+n_site = size(train_data.θIs_true, 2)
 train_data = (; train_data..., i_sites = 1:n_site)
 prob0 = HybridProblem(DoubleMM.DoubleMMCase(); scenario, n_batch);
 #get_hybridproblem_n_indiv_train_and_batch(prob0; scenario)
@@ -102,7 +102,7 @@ n_sites_cluster, clusters_pre = HVI.get_clusters(n_site; scenario);
 n_sites_cluster
 ```
 ```{julia}
-Makie.boxplot(clusters_pre, train_data.θMs_true[1,:], axis=(;xlabel="cluster", ylabel="true r1"))
+Makie.boxplot(clusters_pre, train_data.θIs_true[1,:], axis=(;xlabel="cluster", ylabel="true r1"))
 ```
 
 ```{julia}
@@ -238,16 +238,16 @@ function fit_lognormal(x; p_low = 0.25, p_upp = 0.75)
     d = fit(LogNormal, @qp(q_low, p_low), @qp(q_upp, p_upp))
 end
 function sample_and_aggregate(rng, probo, n_sample_pred = 400)
-    #(; θsP, θsMs_tr) = sample_posterior(rng, probo; n_sample_pred, is_testmode = true)
-    (; y, θsP, θsMs_tr) = predict_hvi(rng, probo; n_sample_pred);
-    θMs_pred_tr = apply_preserve_axes(x -> median(x, dims=3),θsMs_tr)[:,:,1]
-    θMs_dist_pred_tr = map(fit_lognormal, eachslice(θsMs_tr; dims=(1,2)))  
-    θMs_mode_pred_tr = map(mode, θMs_dist_pred_tr)  
-    θMs_q05pred_tr = map(x -> quantile(x, 0.05), θMs_dist_pred_tr)  
-    θMs_q95pred_tr = map(x -> quantile(x, 0.95), θMs_dist_pred_tr)  
-    #θMs_stdlogpred_tr = apply_preserve_axes(x -> std(log.(x), dims=3),θsMs_tr)[:,:,1]
-    #θMs_stdpred_tr = apply_preserve_axes(x -> std(x, dims=3),θsMs_tr)[:,:,1]
-    (; y, θsP, θsMs_tr, θMs_pred_tr, θMs_dist_pred_tr, θMs_mode_pred_tr, θMs_q05pred_tr, θMs_q95pred_tr)
+    #(; θsP, θsIs_tr) = sample_posterior(rng, probo; n_sample_pred, is_testmode = true)
+    (; y, θsP, θsIs_tr) = predict_hvi(rng, probo; n_sample_pred);
+    θIs_pred_tr = apply_preserve_axes(x -> median(x, dims=3),θsIs_tr)[:,:,1]
+    θIs_dist_pred_tr = map(fit_lognormal, eachslice(θsIs_tr; dims=(1,2)))  
+    θIs_mode_pred_tr = map(mode, θIs_dist_pred_tr)  
+    θIs_q05pred_tr = map(x -> quantile(x, 0.05), θIs_dist_pred_tr)  
+    θIs_q95pred_tr = map(x -> quantile(x, 0.95), θIs_dist_pred_tr)  
+    #θIs_stdlogpred_tr = apply_preserve_axes(x -> std(log.(x), dims=3),θsIs_tr)[:,:,1]
+    #θIs_stdpred_tr = apply_preserve_axes(x -> std(x, dims=3),θsIs_tr)[:,:,1]
+    (; y, θsP, θsIs_tr, θIs_pred_tr, θIs_dist_pred_tr, θIs_mode_pred_tr, θIs_q05pred_tr, θIs_q95pred_tr)
 end
 () -> begin
     s = sample_and_aggregate(rng, probo);
@@ -265,17 +265,17 @@ s_unclustered = sample_and_aggregate(rng, probo_unclustered_rep);
 #| show = false
 () -> begin
     s = s_unclustered
-    s.θMs_pred_tr[:,:K1]
-    # s.θMs_pred_tr'[:K1,:]   # TODO file issue
-    (;y_pred, θMs_tr)  = predict_point_hvi(rng, probo; scenario)
-    θMs_predpoint_tr = θMs_tr
+    s.θIs_pred_tr[:,:K1]
+    # s.θIs_pred_tr'[:K1,:]   # TODO file issue
+    (;y_pred, θIs_tr)  = predict_point_hvi(rng, probo; scenario)
+    θIs_predpoint_tr = θIs_tr
     par = :K1
     #par = :r1
     i_cluster = 2
     i_sites_cluster = findall(clusters .== i_cluster)
     fig = Figure(); ax = Axis(fig[1,1], xlabel="true $par in cluster $i_cluster",ylabel="point predicted $par")
-    scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], θMs_predpoint_tr[:,par][i_sites_cluster]) 
-    # scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], θMs_meanpred_tr[:,par][i_sites_cluster]) 
+    scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], θIs_predpoint_tr[:,par][i_sites_cluster]) 
+    # scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], θIs_meanpred_tr[:,par][i_sites_cluster]) 
     ablines!(ax, 0, 1, color=:lightgray)
     fig
 end
@@ -304,10 +304,10 @@ i_cluster = 2
 i_sites_cluster = findall(clusters_pre .== i_cluster)
 i_sites_cluster = axes(clusters_pre,1)
 fig = Figure(); ax = Axis(fig[1,1], xlabel="true $par in cluster $i_cluster",ylabel="predicted $par")
-scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s.θMs_q95pred_tr[:,par][i_sites_cluster], label = "95% quantile") 
-scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s.θMs_mode_pred_tr[:,par][i_sites_cluster], label = "mode") 
-# scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s,θMs_meanpred_tr[:,par][i_sites_cluster]) 
-scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s.θMs_q05pred_tr[:,par][i_sites_cluster], label = "5% quantile") 
+scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s.θIs_q95pred_tr[:,par][i_sites_cluster], label = "95% quantile") 
+scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s.θIs_mode_pred_tr[:,par][i_sites_cluster], label = "mode") 
+# scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s,θIs_meanpred_tr[:,par][i_sites_cluster]) 
+scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s.θIs_q05pred_tr[:,par][i_sites_cluster], label = "5% quantile") 
 ablines!(ax, 0, 1, color=:lightgray)
 axislegend(ax, unique=true; position = :rb)
 fig
@@ -319,10 +319,10 @@ par = :r1
 i_sites_cluster = findall(clusters_pre .== i_cluster)
 i_sites_cluster = axes(clusters_pre,1)
 fig = Figure(); ax = Axis(fig[1,1], xlabel="true $par",ylabel="predicted $par")
-scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s.θMs_q95pred_tr[:,par][i_sites_cluster], label = "95% quantile") 
-scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s.θMs_mode_pred_tr[:,par][i_sites_cluster], label = "mode") 
-# scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s,θMs_meanpred_tr[:,par][i_sites_cluster]) 
-scatter!(ax, train_data.θMs_true[par,:][i_sites_cluster], s.θMs_q05pred_tr[:,par][i_sites_cluster], label = "5% quantile") 
+scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s.θIs_q95pred_tr[:,par][i_sites_cluster], label = "95% quantile") 
+scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s.θIs_mode_pred_tr[:,par][i_sites_cluster], label = "mode") 
+# scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s,θIs_meanpred_tr[:,par][i_sites_cluster]) 
+scatter!(ax, train_data.θIs_true[par,:][i_sites_cluster], s.θIs_q05pred_tr[:,par][i_sites_cluster], label = "5% quantile") 
 ablines!(ax, 0, 1, color=:lightgray)
 axislegend(ax, unique=true; position = :rb)
 fig
@@ -334,8 +334,8 @@ Here for one site:
 ```{julia}
 i_site = i_sites_cluster[4]
 fig = Figure(); ax = Axis(fig[1,1], xlabel="$par", ylabel="density")
-density!(ax,s.θsMs_tr[i_site,par,:], label="predicted")
-vlines!(ax, train_data.θMs_true[par,i_site], color=:red, linestyle=:dash, label="true")
+density!(ax,s.θsIs_tr[i_site,par,:], label="predicted")
+vlines!(ax, train_data.θIs_true[par,i_site], color=:red, linestyle=:dash, label="true")
 axislegend(ax, unique=true)
 fig
 ```
@@ -343,19 +343,19 @@ fig
 Had hoped that predicted uncertainty would be lower for clusters with more sites.
 But its not the case.
 ```{julia}
-θMs_ci90_tr = s.θMs_q95pred_tr .- s.θMs_q05pred_tr 
+θIs_ci90_tr = s.θIs_q95pred_tr .- s.θIs_q05pred_tr 
 
 par = :r1
 #par = :K1
-#boxplot(clusters_pre, θMs_stdlogpred_tr[:,par], axis=(;xlabel="cluster", ylabel="std(log.($par))"))
-#boxplot(clusters_pre, θMs_stdpred_tr[:,par], axis=(;xlabel="cluster", ylabel="std($par)"))
-boxplot(clusters_pre, θMs_ci90_tr[:,par], axis=(;xlabel="cluster", ylabel="length cf 90% ($par)"))
+#boxplot(clusters_pre, θIs_stdlogpred_tr[:,par], axis=(;xlabel="cluster", ylabel="std(log.($par))"))
+#boxplot(clusters_pre, θIs_stdpred_tr[:,par], axis=(;xlabel="cluster", ylabel="std($par)"))
+boxplot(clusters_pre, θIs_ci90_tr[:,par], axis=(;xlabel="cluster", ylabel="length cf 90% ($par)"))
 
-#boxplot(clusters_pre, θMs_stdpred_tr[:,par] ./ θMs_meanpred_tr[:,par], axis=(;xlabel="cluster", ylabel="cv($par)"))
+#boxplot(clusters_pre, θIs_stdpred_tr[:,par] ./ θIs_meanpred_tr[:,par], axis=(;xlabel="cluster", ylabel="cv($par)"))
 ```
 
 ```{julia}
-scatter(s.θMs_pred_tr[:,par], θMs_ci90_tr[:,par], color = clusters_pre, axis=(;xlabel="predicted $par", ylabel="length cf 90% ($par)"))
+scatter(s.θIs_pred_tr[:,par], θIs_ci90_tr[:,par], color = clusters_pre, axis=(;xlabel="predicted $par", ylabel="length cf 90% ($par)"))
 ```
 Plot range of predictions.
 
@@ -377,8 +377,8 @@ is consistently lower for the cluster with many sites.
 i_obs = 4
 #i_obs = 1
 #i_obs = 8
-ymean = [mean(s.y[i_obs,i_site,:]) for i_site in axes(s.θsMs_tr, 1)]
-ysd = [std(s.y[i_obs,i_site,:]) for i_site in axes(s.θsMs_tr, 1)]
+ymean = [mean(s.y[i_obs,i_site,:]) for i_site in axes(s.θsIs_tr, 1)]
+ysd = [std(s.y[i_obs,i_site,:]) for i_site in axes(s.θsIs_tr, 1)]
 fig = Figure(); ax = Axis(fig[1,1], xlabel="mean(y$i_obs)",ylabel="sd(y$i_obs)")
 #i_cluster = 1
 for i_cluster in axes(n_sites_cluster,1) 
@@ -623,7 +623,7 @@ For plotting use AoG and collection information into a DataFrame.
 using AlgebraOfGraphics, CairoMakie, DataFrames
 #n_sites_cluster, clusters = HybridVariationalInference.get_clusters(n_site; scenario);
 set_aog_theme!() # optional
-pars = keys(s_clustered.θMs_mode_pred_tr[1,:])
+pars = keys(s_clustered.θIs_mode_pred_tr[1,:])
 ss = (clustered = s_clustered, unclustered = s_unclustered)
 #ss = (clustered = s_clustered_400, unclustered = s_unclustered)
 #ss = (clustered_800 = s_clustered_800, clustered_400 = s_clustered_400, clustered = s_clustered, unclustered = s_unclustered)
@@ -632,7 +632,7 @@ ssym = first(keys(ss))
 df = mapreduce(vcat, keys(ss)) do ssym
     s = ss[ssym]
     mapreduce(vcat, pars) do par 
-        df = DataFrame(;clustering=ssym, par, cluster = clusters_pre, dist = s.θMs_dist_pred_tr[:,par])
+        df = DataFrame(;clustering=ssym, par, cluster = clusters_pre, dist = s.θIs_dist_pred_tr[:,par])
     end
 end
 df = transform(df, :dist .=> 

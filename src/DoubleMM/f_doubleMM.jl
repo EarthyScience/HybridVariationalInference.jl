@@ -1,16 +1,16 @@
 struct DoubleMMCase <: AbstractHybridProblem end
 
 const θP = CA.ComponentVector{Float32}(r0 = 0.3, K2 = 2.0)
-const θM = CA.ComponentVector{Float32}(r1 = 0.5, K1 = 0.2)
-const θall = vcat(θP, θM)
+const θI = CA.ComponentVector{Float32}(r1 = 0.5, K1 = 0.2)
+const θall = vcat(θP, θI)
 
 const θP_nor0 = θP[(:K2,)]
-θP_nor0_K1 = θM[(:K1,)]
-θM_nor0_K1 = vcat(θM[(:r1,)], θP[(:K2,)])
+θP_nor0_K1 = θI[(:K1,)]
+θI_nor0_K1 = vcat(θI[(:r1,)], θP[(:K2,)])
 
-# scenrio with three components in θM to test scaling blocks
+# scenrio with three components in θI to test scaling blocks
 θP_M3 = θP[(:r0,)]
-θM_M3 = vcat(θP[(:K2,)], θM)
+θI_M3 = vcat(θP[(:K2,)], θI)
 
 const xP_S1 = Float32[0.5, 0.5, 0.5, 0.5, 0.4, 0.3, 0.2, 0.1]
 const xP_S2 = Float32[1.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0, 5.0]
@@ -18,13 +18,13 @@ const xP_S2 = Float32[1.0, 3.0, 4.0, 5.0, 5.0, 5.0, 5.0, 5.0]
 int_xP1 = ComponentArrayInterpreter(CA.ComponentVector(S1 = xP_S1, S2 = xP_S2))
 
 # const transP = elementwise(exp)
-# const transM = elementwise(exp)
+# const transI = elementwise(exp)
 
-# const transMS = Stacked(elementwise(identity), elementwise(exp))
+# const transIS = Stacked(elementwise(identity), elementwise(exp))
 
-#const int_θdoubleMM = ComponentArrayInterpreter(flatten1(CA.ComponentVector(; θP, θM)))
+#const int_θdoubleMM = ComponentArrayInterpreter(flatten1(CA.ComponentVector(; θP, θI)))
 const int_θdoubleMM = get_concrete(
-    ComponentArrayInterpreter(flatten1(CA.ComponentVector(; θP, θM))))
+    ComponentArrayInterpreter(flatten1(CA.ComponentVector(; θP, θI))))
 
 """
     f_doubleMM!(pred, θ, x) where ET
@@ -85,33 +85,33 @@ end
 function HVI.get_hybridproblem_par_templates(
         ::DoubleMMCase; scenario::Val{scen}) where {scen}
     if (:no_globals ∈ scen)
-        return ((; θP = CA.ComponentVector{Float32}(), θM))
+        return ((; θP = CA.ComponentVector{Float32}(), θI))
     end
     if (:omit_r0 ∈ scen)
-        #return ((; θP = θP_nor0, θM, θf = θP[(:K2r)]))
+        #return ((; θP = θP_nor0, θI, θf = θP[(:K2r)]))
         if (:K1global ∈ scen)
             # scenario of K1 global but K2 site-dependent to inspect correlations^
-            return ((; θP = θP_nor0_K1, θM = θM_nor0_K1))
+            return ((; θP = θP_nor0_K1, θI = θI_nor0_K1))
         end
-        return ((; θP = θP_nor0, θM))
+        return ((; θP = θP_nor0, θI))
     end
     if (:clustered_sites ∈ scen) # three ML parameters to test blocks therein
         # with clustered_sites2, keep the original two ML parameters
-        # three components in θM
-        return ((; θP = θP_M3, θM = θM_M3))
+        # three components in θI
+        return ((; θP = θP_M3, θI = θI_M3))
     end
 
-    #(; θP, θM, θf = eltype(θP)[])
-    (; θP, θM)
+    #(; θP, θI, θf = eltype(θP)[])
+    (; θP, θI)
 end
 
 # function HVI.get_hybridproblem_par_templates(::DoubleMMCase; scenario::NTuple = ())
 #     if (:omit_r0 ∈ scenario)
-#         #return ((; θP = θP_nor0, θM, θf = θP[(:K2r)]))
-#         return ((; θP = θP_nor0, θM))
+#         #return ((; θP = θP_nor0, θI, θf = θP[(:K2r)]))
+#         return ((; θP = θP_nor0, θI))
 #     end
-#     #(; θP, θM, θf = eltype(θP)[])
-#     (; θP, θM)
+#     #(; θP, θI, θf = eltype(θP)[])
+#     (; θP, θI)
 # end
 
 function HVI.get_hybridproblem_priors(::DoubleMMCase; scenario::Val{scen}) where {scen}
@@ -131,17 +131,17 @@ function HVI.get_hybridproblem_MLapplicator(
     g_nomag, ϕ_g0 = construct_3layer_MLApplicator(rng, prob, ml_engine; scenario)
     # construct normal distribution from quantiles at unconstrained scale
     priors_dict = get_hybridproblem_priors(prob; scenario)
-    (; θM) = get_hybridproblem_par_templates(prob; scenario)
-    priors = Tuple(priors_dict[k] for k in keys(θM))
-    (; transM) = get_hybridproblem_transforms(prob; scenario)
-    lowers, uppers = HVI.get_quantile_transformed(priors, transM)
+    (; θI) = get_hybridproblem_par_templates(prob; scenario)
+    priors = Tuple(priors_dict[k] for k in keys(θI))
+    (; transI) = get_hybridproblem_transforms(prob; scenario)
+    lowers, uppers = HVI.get_quantile_transformed(priors, transI)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
     n_covP = length(get_hybridproblem_pbmpar_covars(prob; scenario))
     is_linear = (n_covP > 0)
     range_scaled = if (approx_spec isa MeanUniScalingHVIApproxSpec) || is_linear
         # TODO make this dependent on approx
         # do not scale the coefficients of a LinearPopCovarApplicator
-        1:length(θM)
+        1:length(θI)
     else
         nothing
     end
@@ -153,7 +153,7 @@ function HVI.get_hybridproblem_MLapplicator(
     # population covariates require a LinearPopCovarApplicator. Its linear dependence 
     # is added after scaling locations, 
     # so that its mean across residuals equals the location at zero residuals
-    g = is_linear ? LinearPopCovarApplicator(g_scaled, length(θM), n_covP; 
+    g = is_linear ? LinearPopCovarApplicator(g_scaled, length(θI), n_covP; 
         b_width = one(eltype(ϕ_g0))) : g_scaled
     return g, ϕ_g0
 end
@@ -171,17 +171,17 @@ end
 
 function HVI.get_hybridproblem_transforms(
         prob::DoubleMMCase; scenario::Val{scen}) where {scen}
-    _θP, _θM = get_hybridproblem_par_templates(prob; scenario)
+    _θP, _θI = get_hybridproblem_par_templates(prob; scenario)
     if (:stackedMS ∈ scen)
         return (; transP = Stacked((HVI.Exp(),), (1:length(_θP),)),
-            transM = Stacked((identity, HVI.Exp()), (1:1, 2:length(_θM))))
+            transI = Stacked((identity, HVI.Exp()), (1:1, 2:length(_θI))))
     elseif (:transIdent ∈ scen)
         # identity transformations, should AD on GPU
         return (; transP = Stacked((identity,), (1:length(_θP),)),
-            transM = Stacked((identity,), (1:length(_θM),)))
+            transI = Stacked((identity,), (1:length(_θI),)))
     end
     (; transP = Stacked((HVI.Exp(),), (1:length(_θP),)),
-        transM = Stacked((HVI.Exp(),), (1:length(_θM),)))
+        transI = Stacked((HVI.Exp(),), (1:length(_θI),)))
 end
 
 # function HVI.get_hybridproblem_sizes(::DoubleMMCase; scenario::Val{scen}) where scen
@@ -189,10 +189,10 @@ end
 #     n_covar = n_covar_pc + 3 # linear dependent
 #     #n_indiv = 10^n_covar_pc
 #     n_batch = 10
-#     n_θM = length(θM)
+#     n_θI = length(θI)
 #     n_θP = length(θP)
-#     #(; n_covar, n_indiv, n_batch, n_θM, n_θP)
-#     (; n_covar, n_batch, n_θM, n_θP)
+#     #(; n_covar, n_indiv, n_batch, n_θI, n_θP)
+#     (; n_covar, n_batch, n_θI, n_θP)
 # end
 
 # defining the PBmodel as a closure with let leads to problems of JLD2 reloading
@@ -204,13 +204,13 @@ end
 
 function HVI.get_hybridproblem_PBModelSpec(prob::DoubleMMCase; scenario::Val{scen}) where {scen}
     pt = get_hybridproblem_par_templates(prob; scenario)
-    keys_fixed = Tuple(k for k in setdiff(keys(θall), (keys(pt.θP)..., keys(pt.θM)...))) 
+    keys_fixed = Tuple(k for k in setdiff(keys(θall), (keys(pt.θP)..., keys(pt.θI)...))) 
     θFix = isempty(keys_fixed) ? CA.ComponentVector{eltype(θall)}() : θall[keys_fixed]
     xPvec = int_xP1(vcat(xP_S1, xP_S2))
     if (:usePopPBM ∈ scen)
-        PBMPopulationAppSpec(f_doubleMM_pop!; pt.θP, pt.θM, θFix, xPvec)     
+        PBMPopulationAppSpec(f_doubleMM_pop!; pt.θP, pt.θI, θFix, xPvec)     
     else
-        PBMPopulationAppSpec(f_doubleMM!; pt.θP, pt.θM, θFix, xPvec)     
+        PBMPopulationAppSpec(f_doubleMM!; pt.θP, pt.θI, θFix, xPvec)     
     end
 end
 
@@ -295,26 +295,26 @@ function HVI.gen_hybridproblem_synthetic(rng::AbstractRNG, prob::DoubleMMCase;
     n_indiv = get_hybridproblem_n_indiv_train(prob; scenario) + n_indiv_test
     pt = get_hybridproblem_par_templates(prob; scenario)
     n_covar = get_hybridproblem_n_covar(prob; scenario)
-    (; transP, transM) = get_hybridproblem_transforms(prob; scenario)
-    n_θM = length(pt.θM)
+    (; transP, transI) = get_hybridproblem_transforms(prob; scenario)
+    n_θI = length(pt.θI)
     FloatType = get_hybridproblem_float_type(prob; scenario)
-    (; xM, ζMs_true) = gen_cov_pred(rng, FloatType, n_covar_pc, n_covar, n_indiv, 
-        inverse(transM)(pt.θM);
+    (; xM, ζIs_true) = gen_cov_pred(rng, FloatType, n_covar_pc, n_covar, n_indiv, 
+        inverse(transI)(pt.θI);
         scenario, rhodec = 8, is_using_dropout = false)
-    int_θMs_sites = ComponentArrayInterpreter(pt.θM, (n_indiv,))
-    transM_sites = StackedArray(transM, n_indiv)
-    θMs_true = int_θMs_sites(transM_sites(ζMs_true))
+    int_θIs_sites = ComponentArrayInterpreter(pt.θI, (n_indiv,))
+    transI_sites = StackedArray(transI, n_indiv)
+    θIs_true = int_θIs_sites(transI_sites(ζIs_true))
     pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario) 
     n_MC_val = Val(1) # here only one prediction
     diffchunk = nothing # not used in Forward run
-    f = get_PBModelApplicator(pbm_spec, θMs_true, n_MC_val, diffchunk)      
+    f = get_PBModelApplicator(pbm_spec, θIs_true, n_MC_val, diffchunk)      
     #xP = fill((; S1 = xP_S1, S2 = xP_S2), n_siteall)
     int_xP_sites = ComponentArrayInterpreter(int_xP1, (n_indiv,))
     xP = int_xP_sites(vcat(repeat(xP_S1, 1, n_indiv), repeat(xP_S2, 1, n_indiv)))
     #xP[:S1,:]
     #θP = get_θP(prob) # for DoubleMMCase par_templates gives correct θP
     θP = pt.θP 
-    y_true = f(θP, θMs_true, xP)    
+    y_true = f(θP, θIs_true, xP)    
     σ_o = FloatType(0.01)
     #σ_o = FloatType(0.002)
     logσ2_o = FloatType(2) .* log.(σ_o)
@@ -322,7 +322,7 @@ function HVI.gen_hybridproblem_synthetic(rng::AbstractRNG, prob::DoubleMMCase;
     (;
         xM,
         θP_true = θP,
-        θMs_true,
+        θIs_true,
         xP,
         y_true,
         y_o,
@@ -334,12 +334,12 @@ function HVI.get_hybridproblem_cor_ends(prob::DoubleMMCase; scenario::Val{scen})
     pt = get_hybridproblem_par_templates(prob; scenario)
     if (:neglect_cor ∈ scen)
         # one block for each parameter, i.e. neglect all correlations
-        (P = 1:length(pt.θP), M = 1:length(pt.θM))
+        (P = 1:length(pt.θP), I = 1:length(pt.θI))
     # elseif (:clustered_sites ∈ scen)
-    #     (P = 1:length(pt.θP), M = [1,length(pt.θM)]) # last two parameters
+    #     (P = 1:length(pt.θP), M = [1,length(pt.θI)]) # last two parameters
     else 
         # single big blocks  
-        (P = [length(pt.θP)], M = [length(pt.θM)])
+        (P = [length(pt.θP)], I = [length(pt.θI)])
     end
 end
 
@@ -349,10 +349,10 @@ end
 
 # function HVI.get_hybridproblem_HVIApproximation(prob::DoubleMMCase; scenario::Val{scen}) where {scen}
 #     approx = if any((:scalingall,:clustered_sites,:clustered_sites2) .∈ Ref(scen))
-#         (;θP, θM)  = get_hybridproblem_par_templates(prob; scenario)
-#         FT = eltype(θM)
-#         block_ends = [length(θM)]
-#         MeanScalingHVIApproximation(block_ends, FT(2) .* log.(FT(0.1) .* θM[block_ends]))
+#         (;θP, θI)  = get_hybridproblem_par_templates(prob; scenario)
+#         FT = eltype(θI)
+#         block_ends = [length(θI)]
+#         MeanScalingHVIApproximation(block_ends, FT(2) .* log.(FT(0.1) .* θI[block_ends]))
 #     elseif (:sepvar ∈ scen) 
 #         MeanVarSepHVIApproximation() 
 #     elseif (:uniscaling ∈ scen) 

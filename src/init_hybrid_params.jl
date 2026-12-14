@@ -9,8 +9,8 @@ function create_hybrid_ϕuncs(
         ρsP = Vector{FT}(undef, get_cor_count(cor_ends.P))
         )
     ϕqIc = CA.ComponentVector(
-        coef_logσ_ζMs = Matrix{FT}(undef, cor_ends.M[end], 2),
-        ρsM = Vector{FT}(undef, get_cor_count(cor_ends.M))
+        coef_logσ_ζIs = Matrix{FT}(undef, cor_ends.I[end], 2),
+        ρsI = Vector{FT}(undef, get_cor_count(cor_ends.I))
         )
     (;ϕqPc, ϕqIc)
 end
@@ -20,12 +20,12 @@ function init_hybrid_ϕuncs!(
         ::AbstractMeanHVIApproxSpec;
         cor_ends::NamedTuple,
         ρ0::FT = zero(FT),
-        logσ_ζM::Union{Nothing, AbstractVector{FT}} = nothing,
+        logσ_ζI::Union{Nothing, AbstractVector{FT}} = nothing,
         logσ_ζP::Union{Nothing, AbstractVector{FT}} = nothing,
         ρsP = Fill(ρ0, get_cor_count(cor_ends.P)),
-        ρsM = Fill(ρ0, get_cor_count(cor_ends.M)),
-        transM, transP,
-        θP::AbstractVector, θM::AbstractVector,
+        ρsI = Fill(ρ0, get_cor_count(cor_ends.I)),
+        transI, transP,
+        θP::AbstractVector, θI::AbstractVector,
         relerr = FT(0.01),
 ) where {FT}
     local σ_ζP
@@ -39,30 +39,30 @@ function init_hybrid_ϕuncs!(
     end
     view(ϕqPc, Val(:ρsP)) .= ρsP
     #
-    view(view(ϕqIc, Val(:coef_logσ_ζMs)),:,1) .= if isnothing(logσ_ζM) 
+    view(view(ϕqIc, Val(:coef_logσ_ζIs)),:,1) .= if isnothing(logσ_ζI) 
         # TODO provide mutating not-allocating version
-        log.(compute_σ_unconstrained(transM, CA.getdata(θM), relerr))        
+        log.(compute_σ_unconstrained(transI, CA.getdata(θI), relerr))        
     else
-        logσ_ζM # conversion happens on assignment
+        logσ_ζI # conversion happens on assignment
     end
-    view(view(ϕqIc, Val(:coef_logσ_ζMs)),:,2) .= zero(FT)
-    view(ϕqIc, Val(:ρsM)) .= ρsM
+    view(view(ϕqIc, Val(:coef_logσ_ζIs)),:,2) .= zero(FT)
+    view(ϕqIc, Val(:ρsI)) .= ρsI
     (; ϕqPc, ϕqIc)
 end
 
-function compute_σ_unconstrained(transM::Stacked, θM, rel_err)
-    σ = mapreduce(vcat, transM.bs, transM.ranges_in) do b, range_in
-        θM_sub = θM[range_in]
-        #b, θM_sub
-        compute_σ_unconstrained(b, θM_sub, rel_err)
+function compute_σ_unconstrained(transI::Stacked, θI, rel_err)
+    σ = mapreduce(vcat, transI.bs, transI.ranges_in) do b, range_in
+        θI_sub = θI[range_in]
+        #b, θI_sub
+        compute_σ_unconstrained(b, θI_sub, rel_err)
     end
 end
-function compute_σ_unconstrained(::HybridVariationalInference.Exp, θM::AbstractArray{T}, rel_err) where T
+function compute_σ_unconstrained(::HybridVariationalInference.Exp, θI::AbstractArray{T}, rel_err) where T
     σ_single = sqrt.(log.(abs2(convert(T,rel_err)) .+ one(T))) # Wutzler 2020
-    fill(σ_single, size(θM))
+    fill(σ_single, size(θI))
 end
-function compute_σ_unconstrained(::typeof(identity), θM::AbstractArray{T}, rel_err) where T
-    convert(T,rel_err) .* θM
+function compute_σ_unconstrained(::typeof(identity), θI::AbstractArray{T}, rel_err) where T
+    convert(T,rel_err) .* θI
 end
 
 
@@ -71,12 +71,12 @@ function init_hybrid_ϕuncs!(
         ::MeanUniScalingHVIApproxSpec;
         cor_ends::NamedTuple,
         ρ0::FT = zero(FT),
-        logσ_ζM::Union{Nothing, AbstractVector{FT}} = nothing,
+        logσ_ζI::Union{Nothing, AbstractVector{FT}} = nothing,
         logσ_ζP::Union{Nothing, AbstractVector{FT}} = nothing,
         ρsP = Fill(ρ0, get_cor_count(cor_ends.P)),
-        ρsM = Fill(ρ0, get_cor_count(cor_ends.M)),
-        transM, transP,
-        θP::AbstractVector, θM::AbstractVector,
+        ρsI = Fill(ρ0, get_cor_count(cor_ends.I)),
+        transI, transP,
+        θP::AbstractVector, θI::AbstractVector,
         relerr = FT(0.01),
 ) where {FT}
     local σ_ζP
@@ -90,14 +90,14 @@ function init_hybrid_ϕuncs!(
     end
     view(ϕqPc, Val(:ρsP)) .= ρsP
     #
-    logσ_ζM = if isnothing(logσ_ζM) 
-        log.(compute_σ_unconstrained(transM, CA.getdata(θM), relerr))        
+    logσ_ζI = if isnothing(logσ_ζI) 
+        log.(compute_σ_unconstrained(transI, CA.getdata(θI), relerr))        
     else
-        logσ_ζM
+        logσ_ζI
     end
-    view(ϕqIc, Val(:logσ_ζI_base)) .= logσ_ζM[1]
-    view(ϕqIc, Val(:logσ_ζI_offsets)) .= logσ_ζM[2:end] .- logσ_ζM[1]
-    view(ϕqIc, Val(:ρsM)) .= ρsM
+    view(ϕqIc, Val(:logσ_ζI_base)) .= logσ_ζI[1]
+    view(ϕqIc, Val(:logσ_ζI_offsets)) .= logσ_ζI[2:end] .- logσ_ζI[1]
+    view(ϕqIc, Val(:ρsI)) .= ρsI
     (; ϕqPc, ϕqIc)
 end
 
@@ -113,8 +113,8 @@ function create_hybrid_ϕuncs(
         )
     ϕqIc = CA.ComponentVector(
         logσ_ζI_base = zero(FT),
-        logσ_ζI_offsets = Vector{FT}(undef, cor_ends.M[end]-1),
-        ρsM = Vector{FT}(undef, get_cor_count(cor_ends.M))
+        logσ_ζI_offsets = Vector{FT}(undef, cor_ends.I[end]-1),
+        ρsI = Vector{FT}(undef, get_cor_count(cor_ends.I))
         )
     (;ϕqPc, ϕqIc)
 end

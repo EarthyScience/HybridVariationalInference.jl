@@ -20,7 +20,7 @@ Exclude the location outputs of the ML-model, g, from the ELBO optimization
 to avoid overfitting, while still calibrating its other outputs, such as
 uncertainty scaling of `MeanUniScalingHVIApproximation`.
 
-Without arguments, the cotangents of all location outputs, ϕm[1:n_θM], are set to zero.
+Without arguments, the cotangents of all location outputs, ϕm[1:n_θI], are set to zero.
 
 With `ζm_fix`, a matrix (up to n_M x n_indiv_train) at the scale of the ML-model 
 outputs, i.e. transformed (unconstrained) scale for the location components, 
@@ -49,13 +49,13 @@ function NegElboFixϕgμI(ζm_fix::AbstractMatrix; λ = 1.0)
     NegElboFixϕgμI(i_fix, Matrix(ζm_fix[i_fix, :]), λ)
 end
 """
-Sample ζP but do not add random noise to ζMs to aid fitting g for correlations
+Sample ζP but do not add random noise to ζIs to aid fitting g for correlations
 """
 struct NegLogDensityCovar <: AbstractElboLossMode end
 
 """
 elbo_helpers need to be initialized with new random numbers
-in h.ζsP and hi.ζsM by calling randnPM! before.
+in h.ζsP and hi.ζsI by calling randnPM! before.
 By this way, we can compute the derivative corresponding to the forward pass
 """
 function neg_elbo_sites!(
@@ -70,16 +70,16 @@ function neg_elbo_sites!(
     # for AD do not put it into closure
     h = elbo_helpers # preallocated μζP, dμζP, ζsP, ϕms
     (;ϕg, ϕqP, ϕqI) = ϕ
-    (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transM, n_indiv_train) = sample_args
+    (;approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends, transP, transI, n_indiv_train) = sample_args
     @assert keys(indiv_args)[1] == :xM
     xM = indiv_args.xM; r2end = 2:length(indiv_args)
     n_indiv_batch = size(xM,2)
     ϕms_buf = view(h.ϕms, :, 1:n_indiv_batch)
     nljoint_args_inds = NamedTuple{keys(indiv_args)[r2end]}(values(indiv_args)[r2end])
     @assert size(rnormPM.P) == size(h.ζsP)
-    use_dc = h.helpers_indiv[1].ζsM isa PAT.DiffCache
-    n_θM, n_MC = use_dc ? size(h.helpers_indiv[1].ζsM.du) : size(h.helpers_indiv[1].ζsM)
-    @assert size(rnormPM.M[1]) == (n_θM, n_MC)
+    use_dc = h.helpers_indiv[1].ζsI isa PAT.DiffCache
+    n_θI, n_MC = use_dc ? size(h.helpers_indiv[1].ζsI.du) : size(h.helpers_indiv[1].ζsI)
+    @assert size(rnormPM.M[1]) == (n_θI, n_MC)
     length(rnormPM.M) >= n_indiv_batch || error("stacktrace")
     @assert length(rnormPM.M) >= n_indiv_batch
     ϕqPc = intϕqP(ϕqP) 
@@ -100,12 +100,12 @@ function neg_elbo_sites!(
     template = ϕqI # only important for gradient
     θsP = h.θsP
     keys_nljoint_args_indi_val = Val(keys(nljoint_args_inds))
-    # closure with θsP, n_indiv_batch, approx, transM
+    # closure with θsP, n_indiv_batch, approx, transI
     function compute_nelboi_z_cl!(hi, rnormM, nljoint_args_indi_tup, ϕm) 
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
         nljoint_args_indi = name_tuple(nljoint_args_indi_tup, keys_nljoint_args_indi_val)
         compute_nelboi_z!(hi, loss_mode, approx, rnormM, nljoint_args_indi, ϕm, 
-        ϕqIc, θsP, cor_ends.M, transM, nljoint_args_fix, n_indiv_train, n_indiv_batch, ζsP_resid_cov) 
+        ϕqIc, θsP, cor_ends.I, transI, nljoint_args_fix, n_indiv_train, n_indiv_batch, ζsP_resid_cov) 
     end
     #res_site = map(compute_nelboi_z!, loss_mode, h.helpers_indiv, rnormPM.M, i_sites_train, ϕm_it)
     #MAYBE: distributed mapreduce: 
@@ -162,31 +162,31 @@ view_ζsP_resid_cov(ζsP_resid, pbm_covar_indices::AbstractVector, g) = error(
     "g to be a LinearPopCovarApplicator, but got a $(nameof(typeof(g))).")
 
 """
-    expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm, ζsP_resid_cov, n_θM)
+    expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm, ζsP_resid_cov, n_θI)
 
 Compute the ML-model outputs of a site for each MC sample for a 
 `LineaζsP_resid_covopCovarApplicator`. `ϕm` holds the outputs, g₀ (n_M), followed by the 
-coefficients, B (n_θM x n_covP, column-major), and ζsP_resid_cov holds the residuals 
+coefficients, B (n_θI x n_covP, column-major), and ζsP_resid_cov holds the residuals 
 of the population covariates (n_covP x n_MC).
-Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θM] + B ζsP_resid_cov[:,j]
+Return a view of buffer `ϕm_mc` (n_M x n_MC) with locations g₀[1:n_θI] + B ζsP_resid_cov[:,j]
 and the other rows repeating g₀.
 If ζsP_resid_cov is nothing, i.e. without linear dependence on population covariates, return ϕm.
 """
-expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm, ::Nothing, n_θM) = ϕm
-function expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm::AbstractVector, ζsP_resid_cov::AbstractMatrix, n_θM)
+expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm, ::Nothing, n_θI) = ϕm
+function expand_ϕm_ζsP_resid_cov(ϕm_mc, ϕm::AbstractVector, ζsP_resid_cov::AbstractMatrix, n_θI)
     n_covP, n_MC = size(ζsP_resid_cov)
-    n_M = length(ϕm) - n_θM * n_covP
-    @assert n_M >= n_θM
+    n_M = length(ϕm) - n_θI * n_covP
+    @assert n_M >= n_θI
     ϕm_s = view(ϕm_mc, 1:n_M, 1:n_MC)
     # coefficients stored column-major after g₀: does not allocate, and works with Enzyme
-    B = reshape(view(ϕm, (n_M+1):length(ϕm)), n_θM, n_covP)
+    B = reshape(view(ϕm, (n_M+1):length(ϕm)), n_θI, n_covP)
     @inbounds for j in 1:n_MC
         # copy the n_M rows of ϕm to ϕm_s (same for each j_MC)
         for k in 1:n_M
             ϕm_s[k,j] = ϕm[k]
         end
-        # modify the location rows k (1:n_θM) by adding B*r_j
-        for c in 1:n_covP, k in 1:n_θM
+        # modify the location rows k (1:n_θI) by adding B*r_j
+        for c in 1:n_covP, k in 1:n_θI
             ϕm_s[k,j] += B[k,c] * ζsP_resid_cov[c,j]
         end
     end
@@ -262,7 +262,7 @@ name_tuple(tup, ::Val{KEYS}) where KEYS = NamedTuple{KEYS}(tup)
 
 function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::AbstractHVIApproximation,
     rnormM, nljoint_args_indi, ϕm_g::AbstractArray, ϕqIc::AbstractArray, θsP, 
-    cor_endsM, transM, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int, 
+    cor_endsI, transI, nljoint_args_fix, n_indiv_train::Int, n_indiv_batch::Int, 
     ζsP_resid_cov = nothing) 
     # ϕm_g: outputs of g for the site (vector)
     # ζsP_resid_cov: residuals of population covariates (n_covP x n_MC) for a 
@@ -270,23 +270,23 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     # ϕm: vector without population covariates - constant across MC
     #     Matrix (n_M x n_MC) with population covariates - differs across MC
     # on update -> sync corresponding function within grad_neg_elbo_sites
-    if hi.ζsM isa PAT.DiffCache
+    if hi.ζsI isa PAT.DiffCache
         # Gradiend called twice because of different dimensions need to pick the Dual
         template = eltype(ϕqIc) <: ForwardDiff.Dual ? ϕqIc : θsP
         hi = map_leaves_nt(x -> x isa PAT.DiffCache ? PAT.get_tmp(x, template) : x, hi)
     end
-    local n_θM, ϕm_mc, n_MC
-    n_θM, n_MC = size(hi.ζsM)
+    local n_θI, ϕm_mc, n_MC
+    n_θI, n_MC = size(hi.ζsI)
     # ϕm_mc is either matrix or vector depeding on whether ζsP_resid_cov is nothing
-    ϕm_mc = expand_ϕm_ζsP_resid_cov(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, n_θM) 
-    #ζsM, logσ_ζM, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθM::AbstractVector
-    set_ζsM!(hi.ζsM, hi.logσ_ζM, loss_mode, approx, rnormM, ϕqIc, ϕm_mc, cor_endsM, hi.sample_buffers)
-    exp_ladJacTM = transformζ!(hi.θsM, transM, hi.ζsM)  # return value captures ladJacT
+    ϕm_mc = expand_ϕm_ζsP_resid_cov(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, n_θI) 
+    #ζsI, logσ_ζI, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθI::AbstractVector
+    set_ζsI!(hi.ζsI, hi.logσ_ζI, loss_mode, approx, rnormM, ϕqIc, ϕm_mc, cor_endsI, hi.sample_buffers)
+    exp_ladJacTM = transformζ!(hi.θsI, transI, hi.ζsI)  # return value captures ladJacT
     # using ShareAdd; @usingany UnicodePlots
-    # scatterplot(vec(ϕm[1,:]), hi.ζsM[1,:])
-    # set_ζsM!(hi.ζsM, hi.logσ_ζM, NegLogDensity(), approx, rnormM, ϕqIc, ϕm, cor_endsM, hi.sample_buffers)
+    # scatterplot(vec(ϕm[1,:]), hi.ζsI[1,:])
+    # set_ζsI!(hi.ζsI, hi.logσ_ζI, NegLogDensity(), approx, rnormM, ϕqIc, ϕm, cor_endsI, hi.sample_buffers)
 
-    compute_nLi!(hi.nLy, hi.y, θsP, hi.θsM, nljoint_args_indi, nljoint_args_fix, hi);
+    compute_nLi!(hi.nLy, hi.y, θsP, hi.θsI, nljoint_args_indi, nljoint_args_fix, hi);
     exp_nL = sum(hi.nLy) / n_MC
     # in order to yield similar weights of population and individual parameters
     #   devide the exp_ladJacTM by n_indiv. otherwise
@@ -297,33 +297,33 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     #    n_indiv cannot be assumed constant because of fewer in last batch 
     # assume transformation and sampling occuring only once across all sites
     #    corresponds to alleatoric uncertainty?
-    sum_logσ_ζM = sum(hi.logσ_ζM)
-    hi.sum_logσ_ζM[] = ForwardDiff.value(sum_logσ_ζM)
+    sum_logσ_ζI = sum(hi.logσ_ζI)
+    hi.sum_logσ_ζI[] = ForwardDiff.value(sum_logσ_ζI)
     hi.exp_ladJacTM[] = ForwardDiff.value(exp_ladJacTM)
-    # nelboi_z = exp_nL - sum_logσ_ζM/n_indiv_batch - exp_ladJacTM/n_indiv_batch # gets mean
-    # correct exp_nL and sum_logσ_ζM  by n_indiv_train/n_indiv_batch
-    #nelboi_z = exp_nL* n_indiv_train/n_indiv_batch - sum_logσ_ζM/n_indiv_batch - exp_ladJacTM/n_indiv_batch* n_indiv_train/n_indiv_batch 
+    # nelboi_z = exp_nL - sum_logσ_ζI/n_indiv_batch - exp_ladJacTM/n_indiv_batch # gets mean
+    # correct exp_nL and sum_logσ_ζI  by n_indiv_train/n_indiv_batch
+    #nelboi_z = exp_nL* n_indiv_train/n_indiv_batch - sum_logσ_ζI/n_indiv_batch - exp_ladJacTM/n_indiv_batch* n_indiv_train/n_indiv_batch 
     # factor out, underestimates ζI uncertainty
-    #nelboi_z = ((exp_nL - exp_ladJacTM/n_indiv_batch) * n_indiv_train - sum_logσ_ζM) / n_indiv_batch 
+    #nelboi_z = ((exp_nL - exp_ladJacTM/n_indiv_batch) * n_indiv_train - sum_logσ_ζI) / n_indiv_batch 
     #
     # test only scaling exp_nL to n_indiv_train/n_indiv_batch - underestimates K2
-    # nelboi_z = (exp_nL * n_indiv_train - exp_ladJacTM - sum_logσ_ζM) / n_indiv_batch 
+    # nelboi_z = (exp_nL * n_indiv_train - exp_ladJacTM - sum_logσ_ζI) / n_indiv_batch 
     # test scaling all 3 additionally to n_indiv_train/n_indiv_batch  - still underestimates K2
-    # nelboi_z = n_indiv_train/n_indiv_batch * (exp_nL - sum_logσ_ζM/n_indiv_batch - exp_ladJacTM/n_indiv_batch)
+    # nelboi_z = n_indiv_train/n_indiv_batch * (exp_nL - sum_logσ_ζI/n_indiv_batch - exp_ladJacTM/n_indiv_batch)
     # test scaling nL and logSigma by nt/nb but keep ladJacI to sum to 1 - overestimate K2
-    # nelboi_z = (exp_nL - sum_logσ_ζM) * n_indiv_train/n_indiv_batch - exp_ladJacTM/n_indiv_batch
+    # nelboi_z = (exp_nL - sum_logσ_ζI) * n_indiv_train/n_indiv_batch - exp_ladJacTM/n_indiv_batch
     # test scaling nL and logSigma by nt/nb but keep ladJacI to actually transformed
-    # nelboi_z = (exp_nL - sum_logσ_ζM) * n_indiv_train/n_indiv_batch - exp_ladJacTM
+    # nelboi_z = (exp_nL - sum_logσ_ζI) * n_indiv_train/n_indiv_batch - exp_ladJacTM
     # # test no correction for batch
-    # nelboi_z = (exp_nL - sum_logσ_ζM) - exp_ladJacTM
+    # nelboi_z = (exp_nL - sum_logσ_ζI) - exp_ladJacTM
     # theoretical adjust all terms by n_indiv_train/n_indiv_batch
-    nelboi_z = n_indiv_train/n_indiv_batch * (exp_nL - exp_ladJacTM - sum_logσ_ζM)
+    nelboi_z = n_indiv_train/n_indiv_batch * (exp_nL - exp_ladJacTM - sum_logσ_ζI)
     # 
     # theoretical adjust all terms by n_indiv_train/n_indiv_batch
     # nelboi_z = if loss_mode isa NegLogDensity
     #     exp_nL
     # else
-    #     n_indiv_train/n_indiv_batch * (exp_nL - exp_ladJacTM - sum_logσ_ζM)
+    #     n_indiv_train/n_indiv_batch * (exp_nL - exp_ladJacTM - sum_logσ_ζI)
     # end
     if !isfinite(nelboi_z)
         @info "encountered noninfite gradient during primal computation of indiv $n_indiv_train"
@@ -333,23 +333,23 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     nelboi_z
 end
 
-# Depending on loss_mode sample ζsM around ϕm or use given mean ϕm (either vector or matrix depending on covP)
-@inline function set_ζsM!(ζsM, logσ_ζM, ::Union{NegElbo,NegElboFixϕgμI}, approx, rnormM, ϕqIc, ϕm, cor_endsM, sample_buffers)
-    sample_ζsM!(ζsM, logσ_ζM, approx, rnormM, ϕqIc, ϕm, cor_endsM, sample_buffers)
+# Depending on loss_mode sample ζsI around ϕm or use given mean ϕm (either vector or matrix depending on covP)
+@inline function set_ζsI!(ζsI, logσ_ζI, ::Union{NegElbo,NegElboFixϕgμI}, approx, rnormM, ϕqIc, ϕm, cor_endsI, sample_buffers)
+    sample_ζsI!(ζsI, logσ_ζI, approx, rnormM, ϕqIc, ϕm, cor_endsI, sample_buffers)
 end
-@inline function set_ζsM!(ζsM, logσ_ζM::AbstractArray{T}, ::Union{NegLogDensity,NegLogDensityCovar}, approx, rnormM, ϕqIc, 
-    ϕm::AbstractVector, cor_endsM, sample_buffers
+@inline function set_ζsI!(ζsI, logσ_ζI::AbstractArray{T}, ::Union{NegLogDensity,NegLogDensityCovar}, approx, rnormM, ϕqIc, 
+    ϕm::AbstractVector, cor_endsI, sample_buffers
 ) where T
-    ζsM .= view(ϕm, 1:size(ζsM,1))    # recycling fills all rows
-    logσ_ζM .= zero(T)
-    ζsM
+    ζsI .= view(ϕm, 1:size(ζsI,1))    # recycling fills all rows
+    logσ_ζI .= zero(T)
+    ζsI
 end
-@inline function set_ζsM!(ζsM, logσ_ζM::AbstractArray{T}, ::Union{NegLogDensity,NegLogDensityCovar}, approx, rnormM, ϕqIc, 
-    ϕm::AbstractMatrix, cor_endsM, sample_buffers
+@inline function set_ζsI!(ζsI, logσ_ζI::AbstractArray{T}, ::Union{NegLogDensity,NegLogDensityCovar}, approx, rnormM, ϕqIc, 
+    ϕm::AbstractMatrix, cor_endsI, sample_buffers
 ) where T
-    ζsM .= view(ϕm, 1:size(ζsM,1), :)    # μζM in first n_θM entries
-    logσ_ζM .= zero(T)
-    ζsM
+    ζsI .= view(ϕm, 1:size(ζsI,1), :)    # μζI in first n_θI entries
+    logσ_ζI .= zero(T)
+    ζsI
 end
 
 # get_tmp_rec_(x::PAT.DiffCache{<:AbstractArray}, template) = PAT.get_tmp(x, template)
@@ -359,10 +359,10 @@ end
 
 
 
-function prepare_rnorm(::AbstractVector{TF}; n_θP, n_θM, n_indiv, n_MC) where TF
+function prepare_rnorm(::AbstractVector{TF}; n_θP, n_θI, n_indiv, n_MC) where TF
     (;
         P = Matrix{TF}(undef, n_θP, n_MC),
-        M = Tuple(Matrix{TF}(undef, n_θM, n_MC) for i in 1:n_indiv),
+        M = Tuple(Matrix{TF}(undef, n_θI, n_MC) for i in 1:n_indiv),
     )
     # discussed transforming Tuple{Matrix} to a 3D Array.
     # This would run, but make it more difficult and brittle for Enzyme,
@@ -372,22 +372,22 @@ end
 
 function prepare_elbo_helpers(approx_spec::AbstractHVIApproxSpec, 
     ϕg::AbstractArray{TG}, template_TF::AbstractArray{TF};
-    n_θP, n_θM, n_indiv_batch, n_MC, n_M, cor_ends, n_obs,
+    n_θP, n_θI, n_indiv_batch, n_MC, n_M, cor_ends, n_obs,
     use_diff_cache::Val{use_dc} = Val(true),
     diffchunk::ForwardDiff.Chunk{chunk} = ForwardDiff.Chunk(8),
     ) where {TG, TF, use_dc, chunk}
     his = [(;
-        ζsM = Matrix{TF}(undef, n_θM, n_MC),
-        θsM = Matrix{TF}(undef, n_θM, n_MC),
-        logσ_ζM = Vector{TF}(undef, n_θM),
+        ζsI = Matrix{TF}(undef, n_θI, n_MC),
+        θsI = Matrix{TF}(undef, n_θI, n_MC),
+        logσ_ζI = Vector{TF}(undef, n_θI),
         y = Matrix{TF}(undef, n_obs, n_MC),
         nLy = Matrix{TF}(undef, n_obs, n_MC),
         ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
-        sum_logσ_ζM = Ref(zero(TF)),
+        sum_logσ_ζI = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
         # TODO move buffers to Channel object
         y_buffer = Matrix{TF}(undef, n_obs, n_MC),
-        sample_buffers = prepare_ind_sample_buffers(approx_spec, cor_ends.M, template_TF),
+        sample_buffers = prepare_ind_sample_buffers(approx_spec, cor_ends.I, template_TF),
     ) for i in 1:n_indiv_batch]
     helpers_indiv = use_dc ? map(hi -> map_leaves_nt(x -> x isa AbstractArray ? PAT.DiffCache(x, chunk) : x, hi),his) : his
     #hi1 = first(helpers_indiv)
@@ -424,21 +424,21 @@ function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec,
     template_TF = h.ζsP
     TF = eltype(template_TF)
     hi = h.helpers_indiv[1]
-    n_θM = size(hi.ζsM.du, 1)
+    n_θI = size(hi.ζsI.du, 1)
     n_obs = size(hi.y.du, 1)
 
     his = [(;
-        ζsM = Matrix{TF}(undef, n_θM, n_MC),
-        θsM = Matrix{TF}(undef, n_θM, n_MC),
-        logσ_ζM = Vector{TF}(undef, n_θM),
+        ζsI = Matrix{TF}(undef, n_θI, n_MC),
+        θsI = Matrix{TF}(undef, n_θI, n_MC),
+        logσ_ζI = Vector{TF}(undef, n_θI),
         y = Matrix{TF}(undef, n_obs, n_MC),
         nLy = Matrix{TF}(undef, n_obs, n_MC),
         ϕm_mc = Matrix{TF}(undef, n_M, n_MC), # locations per MC for LinearPopCovarApplicator
-        sum_logσ_ζM = Ref(zero(TF)),
+        sum_logσ_ζI = Ref(zero(TF)),
         exp_ladJacTM = Ref(zero(TF)),
         # TODO move buffers to Channel object
         y_buffer = Matrix{TF}(undef, n_obs, n_MC),
-        sample_buffers = prepare_ind_sample_buffers(approx_spec, cor_ends.M, template_TF),
+        sample_buffers = prepare_ind_sample_buffers(approx_spec, cor_ends.I, template_TF),
     ) for i in 1:n_indiv]
     helpers_indiv = use_dc ? map(hi -> map_leaves_nt(x -> x isa AbstractArray ? PAT.DiffCache(x, chunk) : x, hi),his) : his
     #hi = helpers_indiv[1]
@@ -470,13 +470,13 @@ function check_elbo_helpers(h::NamedTuple, xM::AbstractMatrix)
     #
     @assert length(h.helpers_indiv) >= n_indiv
     hi = h.helpers_indiv[1]
-    n_θM = size(hi.ζsM.du, 1)
+    n_θI = size(hi.ζsI.du, 1)
     n_obs = size(hi.y.du, 1)
-    @assert size(hi.ζsM.du) == (n_θM, n_MC)
-    @assert size(hi.θsM.du) == (n_θM, n_MC)
+    @assert size(hi.ζsI.du) == (n_θI, n_MC)
+    @assert size(hi.θsI.du) == (n_θI, n_MC)
     @assert size(hi.y.du) == (n_obs, n_MC)
     @assert size(hi.nLy.du) == (n_obs, n_MC)
-    @assert size(hi.logσ_ζM.du) == (n_θM,)
+    @assert size(hi.logσ_ζI.du) == (n_θI,)
     @assert size(hi.ϕm_mc.du) == (n_M, n_MC)
 end
 
@@ -489,19 +489,19 @@ function sample_ζsP!(μζP, ζsP_resid, logσ_ζP, ::DiagonalHVIApproximation, 
 end
 prepare_sample_buffers(::DiagonalHVIApproxSpec, cor_endsP, template_TF) = (;)
 
-function sample_ζsM!(ζsM, logσ_ζM, ::DiagonalHVIApproximation, rnorm, 
+function sample_ζsI!(ζsI, logσ_ζI, ::DiagonalHVIApproximation, rnorm, 
     ϕqc::AbstractVector{T}, ϕm::Union{AbstractVector, AbstractMatrix}, 
-    cor_endsM, sample_buffers) where T
-    n_θM, n_MC = size(ζsM)
-    @assert size(rnorm) == (n_θM, n_MC)
-    @assert size(ϕm,1) >= n_θM
+    cor_endsI, sample_buffers) where T
+    n_θI, n_MC = size(ζsI)
+    @assert size(rnorm) == (n_θI, n_MC)
+    @assert size(ϕm,1) >= n_θI
     assert_ϕm(ϕm, n_MC) # dispatch on vector or matrix
-    logσ_ζM .= view(ϕqc, Val(:logσ_ζM))
-    μζM = view_ϕm(ϕm, 1:n_θM)           # dispatch
-    ζsM .= μζM .+ (exp.(logσ_ζM) .* rnorm)       # does not allocate
+    logσ_ζI .= view(ϕqc, Val(:logσ_ζI))
+    μζI = view_ϕm(ϕm, 1:n_θI)           # dispatch
+    ζsI .= μζI .+ (exp.(logσ_ζI) .* rnorm)       # does not allocate
     # @inbounds for j in 1:n_MC
-    #     for i in 1:n_θM
-    #         ζsM[i,j] = ϕm[i,j] + rnorm[i,j] * scale[i]
+    #     for i in 1:n_θI
+    #         ζsI[i,j] = ϕm[i,j] + rnorm[i,j] * scale[i]
     #     end
     # end
     nothing         
@@ -510,7 +510,7 @@ end
 @inline assert_ϕm(ϕm::AbstractMatrix, n_MC) = size(ϕm,2) == n_MC
 @inline view_ϕm(ϕm::AbstractMatrix, r::Union{Colon,UnitRange{Int}}) = view(ϕm, r, :)
 @inline view_ϕm(ϕm::AbstractVector, r::Union{Colon,UnitRange{Int}}) = view(ϕm, r)
-prepare_ind_sample_buffers(approx::Union{DiagonalHVIApproxSpec}, cor_endsM, template_TF) = (;)
+prepare_ind_sample_buffers(approx::Union{DiagonalHVIApproxSpec}, cor_endsI, template_TF) = (;)
 
 """
     g_apply!(ϕms, ϕg, xM, g, is_testmode)
@@ -544,7 +544,7 @@ function compute_nLi!(
     nLy::AbstractMatrix,
     y_pred::AbstractMatrix, 
     θsP::AbstractMatrix,
-    θsM::AbstractMatrix,
+    θsI::AbstractMatrix,
     nljoint_args_indi::NamedTuple,
     nljoint_args_fix::NamedTuple,
     hi::NamedTuple,
@@ -553,18 +553,18 @@ function compute_nLi!(
     # penalty_computer = ZeroPenaltyComputer(),
     # is_omit_priors,
     # zero_prior_logdensity,
-    # intθP, intθMs,
+    # intθP, intθIs,
     # ranef::AbstractRandomEffectsComputer,
     # frac_cluster_all,
 ) 
     n_obs, n_MC = size(y_pred)
     (;xP, y_o, y_unc, datarow_valid, i_indiv_train) = nljoint_args_indi
     @assert size(y_o) == size(y_unc) == (n_obs,)
-    @assert size(θsP,2) == size(θsM,2) == n_MC
+    @assert size(θsP,2) == size(θsI,2) == n_MC
     (;f!,fLogLik!) = nljoint_args_fix
     #θsPc = CA.ComponentMatrix(θsP, axθP, CA.FlatAxis())
-    #θsMc = CA.ComponentMatrix(θsM, axθM, CA.FlatAxis())
-    apply_model!(y_pred, f!, θsP, θsM, xP, datarow_valid)
+    #θsIc = CA.ComponentMatrix(θsI, axθI, CA.FlatAxis())
+    apply_model!(y_pred, f!, θsP, θsI, xP, datarow_valid)
     fLogLik!(nLy, y_o, y_pred, y_unc, datarow_valid)
     if !all(isfinite, nLy)
         @info "encountered noninfite logLik during primal computation of indiv $(nljoint_args_indi.i_indiv_train)"
@@ -575,21 +575,21 @@ function compute_nLi!(
     end
     (; nLy,)
     # loss_comps = neg_elbo_ζtf(
-    #     ζsP_cpu[:,1:n_MC], ζsMs_tr_cpu[:,:,1:n_MC], σ, f, py, xP, y_ob, y_unc;
-    #     n_MC_cap, transP, transMs, priorsP, priorsM, 
+    #     ζsP_cpu[:,1:n_MC], ζsIs_tr_cpu[:,:,1:n_MC], σ, f, py, xP, y_ob, y_unc;
+    #     n_MC_cap, transP, transIs, priorsP, priorsM, 
     #     penalty_computer, ϕg, ϕqc, is_omit_priors, zero_prior_logdensity, 
-    #     i_indiv_train, intθMs, intθP, ranef, frac_cluster_all)
+    #     i_indiv_train, intθIs, intθP, ranef, frac_cluster_all)
 end
 
 
 function fθpop_dummy1!(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::AbstractVector{Bool}) where T
     # variant that computes the model jointly across parameter vectors in a broadcast
     #   using @row_valviews
-    local n_θP, n_θM, n_MC, θsPc, θsMc
+    local n_θP, n_θI, n_MC, θsPc, θsIc
     a1 = view(θs, Val(:a1), :)
     @row_valviews a1,a2,a3,b1,b2,b3 = θs
-    # regression to nL = (5 * sum(θsP) + 3 * sum(θsM)) / n_MC
-    #n_θP = 3; n_θM = 3
+    # regression to nL = (5 * sum(θsP) + 3 * sum(θsI)) / n_MC
+    #n_θP = 3; n_θI = 3
     n_obs = length(view(xPc, Val(:S1)))
     n_θ, n_MC = size(θs)
     pred .= zero(eltype(pred))

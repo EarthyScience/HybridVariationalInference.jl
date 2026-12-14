@@ -25,9 +25,9 @@ end
 struct NullRandomEffects <: AbstractRandomEffects; end
 function get_ranef_computer(
     rn::NullRandomEffects, 
-    θM_keys::NTuple{NM,Symbol}, n_site::Integer, float_template::T=1.0,
+    θI_keys::NTuple{NM,Symbol}, n_site::Integer, float_template::T=1.0,
     ) where {NM,T}
-    NullRandomEffectsComputer{T}(length(θM_keys), Int(n_site))
+    NullRandomEffectsComputer{T}(length(θI_keys), Int(n_site))
 end
 
 
@@ -67,7 +67,7 @@ struct RandomEffectsComputer{N,T,NM,NNM} <: AbstractRandomEffectsComputer{T}
     n_site::Int                           # number of sites to setup parameter vector
 end
 function get_ranef_computer(
-    rn::RandomEffects{N}, θM_keys::NTuple{NM,Symbol}, n_site::Integer, float_template::T=1.0
+    rn::RandomEffects{N}, θI_keys::NTuple{NM,Symbol}, n_site::Integer, float_template::T=1.0
     ) where {N,NM,T}
     prior_Σ = convert_prior(rn.prior_Σ, float_template)
     # γ = convert.(T, rn.γ)
@@ -76,7 +76,7 @@ function get_ranef_computer(
     # η = convert(T,rn.η)
     # prior_Σ=CVPrior_LKJ_Cauchy(γ, η)
     ncomp_U=Int8(sumn(N))
-    pos = SA.SVector{N,Int8}(Tuple(findfirst(==(s), θM_keys) for s in rn.parameters))
+    pos = SA.SVector{N,Int8}(Tuple(findfirst(==(s), θI_keys) for s in rn.parameters))
     P_col = SA.SMatrix{NM,N}(j == k for j in 1:NM, k in pos)
     RandomEffectsComputer(rn.parameters, prior_Σ, ncomp_U, P_col, convert(Int, n_site))
 end

@@ -14,10 +14,10 @@ f_pop! = function(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::Abstract
     pred
 end
 
-fsum = (θPM, g, xPvec, datarow_valid) -> sum(apply_model(g, θPM.θsP, θPM.θsM, xPvec, datarow_valid))
+fsum = (θPM, g, xPvec, datarow_valid) -> sum(apply_model(g, θPM.θsP, θPM.θsI, xPvec, datarow_valid))
 fsum_finite = (θPM, g, xPvec, datarow_valid) -> begin
     local pred
-    pred = apply_model(g, θPM.θsP, θPM.θsM, xPvec, datarow_valid)
+    pred = apply_model(g, θPM.θsP, θPM.θsI, xPvec, datarow_valid)
     sum(x -> isfinite(x) ? x : zero(x), pred)
 end
 

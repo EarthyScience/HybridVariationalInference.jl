@@ -82,14 +82,14 @@ end
     #cov(ranef') # should roughly match cm 
     #cor(ranef')
     #
-    θM = CA.ComponentVector(a=1.0, b=2.0, c=3.0)
+    θI = CA.ComponentVector(a=1.0, b=2.0, c=3.0)
     par_ranef = (:c, :a) # positions (3,1)
-    pos_ranef = [findfirst(==(s),keys(θM)) for s in par_ranef]
+    pos_ranef = [findfirst(==(s),keys(θI)) for s in par_ranef]
     prior_Σ = CVPrior_LKJ_Cauchy(length(par_ranef), η=η)
     re0 = RandomEffects(par_ranef; η=η)
     @test re0.prior_Σ == prior_Σ
     n_site = 200
-    re = HVI.get_ranef_computer(re0, keys(θM), n_site)
+    re = HVI.get_ranef_computer(re0, keys(θI), n_site)
     ϕq_ranef = setup_ϕq_ranef(re)
     @test size(ϕq_ranef[Val(:β)]) == (n_site, length(par_ranef))
     U = HVI.transformU_cholesky1(ϕq_ranef[Val(:coef_U)]); U' * U
@@ -103,7 +103,7 @@ end
         Zygote.gradient(x -> compute_nLranef(re, x), ϕq_ranef2)
     end
     # 
-    re32 = HVI.get_ranef_computer(re0, keys(θM), n_site, one(Float32))
+    re32 = HVI.get_ranef_computer(re0, keys(θI), n_site, one(Float32))
     ϕq_ranef = setup_ϕq_ranef(re32)
     @test eltype(ϕq_ranef) == Float32
     ϕq_ranef.coef_U .= 0.1f0
@@ -123,7 +123,7 @@ end
     l1 = compute_nLranef(re32, ϕq_ranef)
     @test l1 isa Float32
     itrain_sites = 1:20
-    μ = randn(Float32, length(θM), length(itrain_sites))
+    μ = randn(Float32, length(θI), length(itrain_sites))
     μ_updated = add_ranef(re32, μ, ϕq_ranef, itrain_sites)
     @test eltype(μ_updated) == Float32
     @test all((μ_updated .- μ)[2,:] .== 0)

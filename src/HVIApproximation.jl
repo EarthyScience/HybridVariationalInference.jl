@@ -11,13 +11,13 @@ end
 Provides a type hierarchy to distinguish different forms and
 parameterizations of posterior approximations.   
 
-Subtypes must implement method `get_numberof_MLinputs(approx, θM)` that 
+Subtypes must implement method `get_numberof_MLinputs(approx, θI)` that 
 returns the number of required outputs of the machine learning model
-per site for a parameter vector `θM`.
+per site for a parameter vector `θI`.
 
 Subtypes must implement method 
-- `get_numberof_θM(::AbstractHVIApproximation, ml_pred::AbstractArray)`: 
-  returns the number of mean parameters in `θM` given the machine learning
+- `get_numberof_θI(::AbstractHVIApproximation, ml_pred::AbstractArray)`: 
+  returns the number of mean parameters in `θI` given the machine learning
   model predictions, if it differs from the default implementation of
   returning their number of rows.
   For example, [`MeanScalingHVIApproximation`](@ref) there are more outputs than
@@ -25,12 +25,12 @@ Subtypes must implement method
 """
 abstract type AbstractHVIApproximation end,
 function get_numberof_MLinputs end
-get_numberof_θM(::AbstractHVIApproximation, ml_pred::AbstractArray) = size(ml_pred,1)
+get_numberof_θI(::AbstractHVIApproximation, ml_pred::AbstractArray) = size(ml_pred,1)
 
 
 abstract type AbstractMeanHVIApproxSpec <: AbstractHVIApproxSpec end
 abstract type AbstractMeanHVIApproximation <: AbstractHVIApproximation end
-get_numberof_MLinputs(::Union{AbstractMeanHVIApproximation,AbstractMeanHVIApproxSpec}, θM) = length(θM)
+get_numberof_MLinputs(::Union{AbstractMeanHVIApproximation,AbstractMeanHVIApproxSpec}, θI) = length(θI)
 
 
 # First implementation with one big sparse covariance matrix
@@ -53,12 +53,12 @@ function get_HVIApproximation(spec::DiagonalHVIApproxSpec; ϕqPc, ϕqIc)
 end
 
 struct DiagonalHVIApproximation <: AbstractHVIApproximation end
-get_numberof_θM(::DiagonalHVIApproximation, ml_pred::AbstractArray) =  length(ml_pred)
+get_numberof_θI(::DiagonalHVIApproximation, ml_pred::AbstractArray) =  length(ml_pred)
 
 
 
 abstract type AbstractMeanVarSepHVIApproximation <: AbstractHVIApproximation end
-get_numberof_MLinputs(::AbstractMeanVarSepHVIApproximation, θM) = length(θM)
+get_numberof_MLinputs(::AbstractMeanVarSepHVIApproximation, θI) = length(θI)
 
 struct MeanVarSepHVIApproximation <: AbstractMeanVarSepHVIApproximation end
 
@@ -83,10 +83,10 @@ function MeanUniScalingHVIApproximation(app::MeanUniScalingHVIApproximation;
     logσ_ζI_base = app.logσ_ζI_base)
     MeanUniScalingHVIApproximation(logσ_ζI_base)
 end
-function get_numberof_MLinputs(::Union{MeanUniScalingHVIApproximation, MeanUniScalingHVIApproxSpec}, θM) 
-    length(θM) + 1
+function get_numberof_MLinputs(::Union{MeanUniScalingHVIApproximation, MeanUniScalingHVIApproxSpec}, θI) 
+    length(θI) + 1
 end
-function get_numberof_θM(::MeanUniScalingHVIApproximation, ml_pred::AbstractArray) 
+function get_numberof_θI(::MeanUniScalingHVIApproximation, ml_pred::AbstractArray) 
     # scalingblocks_ends reports the end position of the parameters, hence, the last
     # corresponds to the number of overall parameters.
     length(ml_pred) - 1
@@ -95,7 +95,7 @@ end
 
 
 """
-    MeanScalingHVIApproximation(scalingblocks_ends, logσ2_ζM_base)
+    MeanScalingHVIApproximation(scalingblocks_ends, logσ2_ζI_base)
 
 An approximation that requires the ML model to predict a scaling factor, 
 (i.e. an additive of the log) for
@@ -108,33 +108,33 @@ for each parameter.
 struct MeanScalingHVIApproximation{T} <: AbstractMeanScalingHVIApproximation 
     scalingblocks_ends::Vector{Int} # indices of end of blocks with the same scaling factor
     # log_var of last parameters in block (to be multiplied by par_factor and site_factor)
-    logσ2_ζM_bases::Vector{T} # already repeated for blocks in parameters
+    logσ2_ζI_bases::Vector{T} # already repeated for blocks in parameters
     # indexing into logσ2_par_offsets_before_end, including repeats and zeros
     idxs_par0::Vector{Int}
     # indexing into logσ2_sites including repeats
     idxs_repblocks::Vector{Int}
 end
-function MeanScalingHVIApproximation(scalingblocks_ends, logσ2_ζM_base::AbstractVector{T}
+function MeanScalingHVIApproximation(scalingblocks_ends, logσ2_ζI_base::AbstractVector{T}
     ) where T
     idxs_par0 = insert_zeros(
         1:(scalingblocks_ends[end] - length(scalingblocks_ends)), scalingblocks_ends)
     length_scale_blocks = vcat(first(scalingblocks_ends), diff(scalingblocks_ends))
     idxs_repblocks = vcat((fill(i, length_scale_blocks[i]) for i in axes(length_scale_blocks,1))...)
-    logσ2_ζM_bases = reduce(vcat, fill.(logσ2_ζM_base, length_scale_blocks))
+    logσ2_ζI_bases = reduce(vcat, fill.(logσ2_ζI_base, length_scale_blocks))
     MeanScalingHVIApproximation{T}(
-        scalingblocks_ends, logσ2_ζM_bases, idxs_par0, idxs_repblocks)
+        scalingblocks_ends, logσ2_ζI_bases, idxs_par0, idxs_repblocks)
 end
 
 function MeanScalingHVIApproximation{T}(approx::AbstractMeanScalingHVIApproximation; 
     scalingblocks_ends = approx.scalingblocks_ends,
-    logσ2_ζM_base::AbstractVector{T} = approx.logσ2_ζM_bases[scalingblocks_ends],
+    logσ2_ζI_base::AbstractVector{T} = approx.logσ2_ζI_bases[scalingblocks_ends],
 ) where T
-    MeanScalingHVIApproximation(scalingblocks_ends, logσ2_ζM_base)
+    MeanScalingHVIApproximation(scalingblocks_ends, logσ2_ζI_base)
 end
-function get_numberof_MLinputs(approx::MeanScalingHVIApproximation, θM) 
-    length(θM) + length(approx.scalingblocks_ends)
+function get_numberof_MLinputs(approx::MeanScalingHVIApproximation, θI) 
+    length(θI) + length(approx.scalingblocks_ends)
 end
-function get_numberof_θM(approx::MeanScalingHVIApproximation, ml_pred::AbstractArray) 
+function get_numberof_θI(approx::MeanScalingHVIApproximation, ml_pred::AbstractArray) 
     # scalingblocks_ends reports the end position of the parameters, hence, the last
     # corresponds to the number of overall parameters.
     approx.scalingblocks_ends[end]

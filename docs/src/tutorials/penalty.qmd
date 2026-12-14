@@ -62,17 +62,17 @@ y_obs = get_hybridproblem_train_dataloader(prob).data[3]
 const y_obs_max = map(col -> maximum(x -> isfinite(x) ? x : zero(x), col), eachcol(y_obs))
 
 function compute_penalty_r1(y_pred::AbstractMatrix, addq_pred::AbstractMatrix, 
-            θMs_tr::AbstractMatrix{T}, θP::AbstractVector, itrain_sites,
+            θIs_tr::AbstractMatrix{T}, θP::AbstractVector, itrain_sites,
             ϕq::AbstractVector) where T
     penalty = if isempty(itrain_sites) || iszero(itrain_sites[1])
         # for unobserved sites (or test data), assign zero penalty
-        n_site = size(θMs_tr,1)
+        n_site = size(θIs_tr,1)
         zeros(T, n_site)
     else 
         # get the maximum of current batch from closure of this function
         y_obs_max_sites = y_obs_max[itrain_sites]
         # add a penalty if r1 is larger than 0.95 times the maximum
-        penalty = max.(zero(eltype(θMs_tr)), θMs_tr[:,:r1] .- 0.95 .* y_obs_max_sites)
+        penalty = max.(zero(eltype(θIs_tr)), θIs_tr[:,:r1] .- 0.95 .* y_obs_max_sites)
     end
     (; penalty)
 end
@@ -125,7 +125,7 @@ for each site.
 ```{julia}
 rng = StableRNGs.StableRNG(112)
 n_sample_pred = 200
-(; y, θsP, θsMs_tr, ζsP, ζsMs_tr, penalties) = predict_hvi(rng, probo; n_sample_pred);
+(; y, θsP, θsIs_tr, ζsP, ζsIs_tr, penalties) = predict_hvi(rng, probo; n_sample_pred);
 size(penalties)
 ```
 
@@ -157,19 +157,19 @@ function R1PenaltyComputer(ys::AbstractMatrix)
 end
 function HybridVariationalInference.compute_penalty(
     pc::R1PenaltyComputer{T},
-    y_pred::AbstractMatrix, addq_pred::AbstractMatrix, θMs_tr::AbstractMatrix, θP::AbstractVector, 
+    y_pred::AbstractMatrix, addq_pred::AbstractMatrix, θIs_tr::AbstractMatrix, θP::AbstractVector, 
     itrain_sites::AbstractVector, 
     ϕq::AbstractVector
     ) where T
     penalty = if isempty(itrain_sites) || iszero(itrain_sites[1])
         # for unobserved sites (or test data), assign zero penalty
-        n_site = size(θMs_tr,1)
+        n_site = size(θIs_tr,1)
         zeros(T, n_site)
     else 
         # get the maximum of current batch from struct
         r_max_sites = pc.r_max[itrain_sites]
         # add a penalty if r1 is larger than the precomputed threshold
-        penalty = max.(zero(eltype(θMs_tr)), θMs_tr[:,:r1] .- r_max_sites)
+        penalty = max.(zero(eltype(θIs_tr)), θIs_tr[:,:r1] .- r_max_sites)
     end
     (;penalty)
 end

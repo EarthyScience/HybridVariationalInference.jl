@@ -112,7 +112,7 @@ Here we provide initial values for them by using `ComponentVector`.
 
 ```{julia}
 FT = Float32 
-θM0 = θM = CA.ComponentVector{FT}(r1=0.5, K1=0.2) # separately for each individual
+θI0 = θI = CA.ComponentVector{FT}(r1=0.5, K1=0.2) # separately for each individual
 θP0 = θP = CA.ComponentVector{FT}(K2=2.0)  # population: same across individuals, 
 θFix = CA.ComponentVector{FT}(r0=0.3) # r0, i.e. not estimated
 ```
@@ -126,7 +126,7 @@ to transform unconstrained estimates to the original constrained domain.
 
 ```{julia}
 transP = Stacked(HVI.Exp())  
-transM = Stacked(HVI.Exp(), HVI.Exp()) 
+transI = Stacked(HVI.Exp(), HVI.Exp()) 
 ```
 
 Parameter transformations are specified using the `Bijectors` package.
@@ -144,7 +144,7 @@ Here, we provide a wide prior by fitting a Lognormal distributions to
 using the `DistributionFits.jl` package.
 
 ```{julia}
-θall = vcat(θP, θM)
+θall = vcat(θP, θI)
 priors_dict = Dict{Symbol, Distribution}(
     keys(θall) .=> fit.(LogNormal, θall, QuantilePoint.(θall .* 3, 0.95), Val(:mode)))
 ```
@@ -184,7 +184,7 @@ dataset. For the test dataset, we indicate new site by using zero.
 #| echo: false
 #| eval: false
 () -> begin
-    (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc) =  
+    (; xM, θP_true, θIs_true, xP,  y_true,  y_o, y_unc) =  
     gen_hybridproblem_synthetic(rng, DoubleMM.DoubleMMCase(); scenario=Val((:omit_r0,)))
 end
 ```
@@ -241,11 +241,11 @@ PBM parameters, given the covariates.
 Here, we specify a 3-layer feed-forward neural network using the `SimpleChains` 
 framework which works efficiently on CPU.
 
-The ML model predicts the components of θM and an additional uncertainty 
+The ML model predicts the components of θI and an additional uncertainty 
 factor per site.
 
 ```{julia}
-n_output = get_numberof_MLinputs(approx_spec, θM)
+n_output = get_numberof_MLinputs(approx_spec, θI)
 n_input = n_covar = size(xM,1)
 
 g_chain = Lux.Chain(
@@ -286,8 +286,8 @@ not scale the output for the uncertainty factor. This is taken care of
 by the, `range_scaled`, keyword argument.
 
 ```{julia}
-priorsM = Tuple(priors_dict[k] for k in keys(θM))
-lowers, uppers = get_quantile_transformed(priorsM, transM)
+priorsM = Tuple(priors_dict[k] for k in keys(θI))
+lowers, uppers = get_quantile_transformed(priorsM, transI)
 range_scaled = 1:length(lowers) # do only scale means, but not the uncertainty factor
 g_chain_scaled = NormalScalingModelApplicator(g_chain_app, lowers, uppers, FT; range_scaled)
 ```
@@ -303,12 +303,12 @@ and transforms ML predictions near 0 or 1 towards the outer lower probability ra
 All the specifications above are stored in a [`HybridProblem`](@ref) structure.
 
 ```{julia}
-pbm_spec = PBMPopulationAppSpec(f_doubleMM!; θP, θM, θFix, xPvec=xP[:,1])
-pbm_spec = PBMPopulationAppSpec(DoubleMM.f_doubleMM!; θP, θM, θFix, xPvec=xP[:,1])
+pbm_spec = PBMPopulationAppSpec(f_doubleMM!; θP, θI, θFix, xPvec=xP[:,1])
+pbm_spec = PBMPopulationAppSpec(DoubleMM.f_doubleMM!; θP, θI, θFix, xPvec=xP[:,1])
 
-prob = HybridProblem(θP, θM, g_chain_scaled, ϕg0, 
+prob = HybridProblem(θP, θI, g_chain_scaled, ϕg0, 
     pbm_spec, priors_dict, py,
-    transM, transP, train_dataloader, test_data, n_site, n_batch; 
+    transI, transP, train_dataloader, test_data, n_site, n_batch; 
     approx = approx_spec);
 ```
 
@@ -317,23 +317,23 @@ prob = HybridProblem(θP, θM, g_chain_scaled, ϕg0,
 #| echo: false
 
 # test invoking 
-#θMs = stack(Iterators.repeated(θM, n_batch); dims=1)
-#TODO change apply_model from θMs_tr to θMs
-θMs_tr = θM' .+ (randn(eltype(θM), n_batch, size(θM,1)) .* eltype(θM)(0.05))
-#θMs = θM .+ (randn(size(θM,1), n_batch) .* 0.05)
+#θIs = stack(Iterators.repeated(θI, n_batch); dims=1)
+#TODO change apply_model from θIs_tr to θIs
+θIs_tr = θI' .+ (randn(eltype(θI), n_batch, size(θI,1)) .* eltype(θI)(0.05))
+#θIs = θI .+ (randn(size(θI,1), n_batch) .* 0.05)
 x_batch = xP[:,1:n_batch]
 n_MC_val = Val(3)
 diffchunk = nothing # not used in Forward run
 pbm = get_PBModelApplicator(pbm_spec, θP, n_MC_val, diffchunk)      
-pred = pbm(CA.getdata(θP), CA.getdata(θMs_tr), CA.getdata(x_batch))[1]
+pred = pbm(CA.getdata(θP), CA.getdata(θIs_tr), CA.getdata(x_batch))[1]
 
 () -> begin
     pred - y_o[:,1:n_batch]   # check size and roughly equal
     #using Test
-    #@inferred f_batch(CA.getdata(θP), CA.getdata(θMs), CA.getdata(x_batch))[2]
+    #@inferred f_batch(CA.getdata(θP), CA.getdata(θIs), CA.getdata(x_batch))[2]
     # @usingany Cthulhu
-    # @descend_code_warntype pbm(CA.getdata(θP), CA.getdata(θMs_tr), CA.getdata(x_batch))
-    Test.@inferred  first(pbm(CA.getdata(θP), CA.getdata(θMs_tr), CA.getdata(x_batch)))
+    # @descend_code_warntype pbm(CA.getdata(θP), CA.getdata(θIs_tr), CA.getdata(x_batch))
+    Test.@inferred  first(pbm(CA.getdata(θP), CA.getdata(θIs_tr), CA.getdata(x_batch)))
 end
 ```
 
@@ -385,7 +385,7 @@ of the PBM in module `DoubleMM` rather than what we defined in
 module `Main` to allow for easier reloading with JLD2.
 
 ```{julia}
-pbm_spec = PBMPopulationAppSpec(DoubleMM.f_doubleMM!; θP, θM, θFix, xPvec=xP[:,1])
+pbm_spec = PBMPopulationAppSpec(DoubleMM.f_doubleMM!; θP, θI, θFix, xPvec=xP[:,1])
 probo2 = HybridProblem(prob; pbm_spec);
 ```
 

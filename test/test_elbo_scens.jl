@@ -33,7 +33,7 @@ function test_scen(scenario, call_only = true)
     #scen = CP._val_value(scenario)
     prob = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
     pt = get_hybridproblem_par_templates(prob)
-    n_θM = length(pt.θM)
+    n_θI = length(pt.θI)
     # population covariates require a LinearPopCovarApplicator
     if !isempty(get_hybridproblem_pbmpar_covars(prob; scenario))
         @test prob.g isa LinearPopCovarApplicator
@@ -50,8 +50,8 @@ function test_scen(scenario, call_only = true)
     solver_elbo1 =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
     # fix the location outputs of g to its predictions after the point fit at each training site
     #    to avoid overfitting, keep fixed parameters some epoch before best (ϕc_old)
-    ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
-    @view(ζms_fix[(n_θM + 1):end,:]) .= eltype(ζms_fix)(NaN)
+    ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θI), :]
+    @view(ζms_fix[(n_θI + 1):end,:]) .= eltype(ζms_fix)(NaN)
     n_batch = get_hybridproblem_n_batchmax(prob; scenario)
     res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
         ϕ0c = res_point.ϕc_old, 
@@ -59,7 +59,7 @@ function test_scen(scenario, call_only = true)
         patience = call_only ? 1 : 200,);
     # the penalty keeps g's predictions of the fixed locations close to ζms_fix
     ζms_elbo1 = HVI.predict_point_ML(prob, res_elbo1.ϕc; scenario)
-    @test isapprox(ζms_elbo1[1:length(pt.θM), :], ζms_fix; rtol = 0.05)
+    @test isapprox(ζms_elbo1[1:length(pt.θI), :], ζms_fix; rtol = 0.05)
     #scatterplot(ζms_elbo1[1,:], ζms_elbo1[end,:])
     solver_elbo =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.0001),
         n_MC_val = call_only ? Val(3) : Val(16), 
@@ -74,9 +74,9 @@ function test_scen(scenario, call_only = true)
     #scatterplot(ζms_elbo[1,:], ζms_elbo[end,:])
     @test all(map(x -> all(isfinite, x), res_elbo.ϕc))
     #
-    keys_predict_indiv = (:ζsM, :θsM, :nLy, :y)
+    keys_predict_indiv = (:ζsI, :θsI, :nLy, :y)
     pred_point_pop, pred_point_ind = HVI.predict_point(prob, res_elbo.ϕc; keys_predict_indiv)
-    @test size(pred_point_ind.ζsM,2) == get_hybridproblem_n_indiv_train(prob; scenario)
+    @test size(pred_point_ind.ζsI,2) == get_hybridproblem_n_indiv_train(prob; scenario)
     # pred_point_ind.nLy # may use to inspect largest deviations
     #
     pred_pop, pred_ind = HVI.predict_stat(rng, prob, res_elbo.ϕc; keys_predict_indiv)

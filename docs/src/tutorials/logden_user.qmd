@@ -134,10 +134,10 @@ the inversion assuming loglornally distributed observation errors.
 
 ```{julia}
 n_sample_pred = 400
-(; y, θsP, θsMs_tr) = predict_hvi(Random.default_rng(), probo_normal; n_sample_pred)
-(y_normal, θsP_normal, θsMs_normal) = (y, θsP, θsMs_tr)
-(; y, θsP, θsMs_tr) = predict_hvi(Random.default_rng(), probo_lognormal; n_sample_pred)
-(y_lognormal, θsP_lognormal, θsMs_lognormal) = (y, θsP, θsMs_tr)
+(; y, θsP, θsIs_tr) = predict_hvi(Random.default_rng(), probo_normal; n_sample_pred)
+(y_normal, θsP_normal, θsIs_normal) = (y, θsP, θsIs_tr)
+(; y, θsP, θsIs_tr) = predict_hvi(Random.default_rng(), probo_lognormal; n_sample_pred)
+(y_lognormal, θsP_lognormal, θsIs_lognormal) = (y, θsP, θsIs_tr)
 ```
 
 Get the original observations from the DataLoader of the problem, and 
@@ -188,9 +188,9 @@ trend towards lower values.
 ```{julia}
 #|  output: true
 i_site = 1
-θln = vcat(θsP_lognormal, θsMs_lognormal[i_site,:,:])
+θln = vcat(θsP_lognormal, θsIs_lognormal[i_site,:,:])
 θln_nt = NamedTuple(Symbol("$(k)_lognormal") => CA.getdata(θln[k,:]) for k in keys(θln[:,1])) # 
-#θn = vcat(θsP_normal, θsMs_normal[i_site,:,:])
+#θn = vcat(θsP_normal, θsIs_normal[i_site,:,:])
 #θn_nt = NamedTuple(Symbol("$(k)_normal") => CA.getdata(θn[k,:]) for k in keys(θn[:,1])) # 
 # ntc = (;θn_nt..., θln_nt...)
 plt = pairplot(θln_nt)
@@ -221,11 +221,11 @@ increasing value.
 #|  output: true
 plot_sd_vs_mean = (par) -> begin
   fig = Figure(); ax = Axis(fig[1,1], xlabel="mean($par)",ylabel="sd($par)")
-  θmean_normal = [mean(θsMs_normal[s,par,:]) for s in axes(θsMs_normal, 1)]
-  θsd_normal = [std(θsMs_normal[s,par,:]) for s in axes(θsMs_normal, 1)]
+  θmean_normal = [mean(θsIs_normal[s,par,:]) for s in axes(θsIs_normal, 1)]
+  θsd_normal = [std(θsIs_normal[s,par,:]) for s in axes(θsIs_normal, 1)]
   scatter!(ax, θmean_normal, θsd_normal, label="normal") 
-  θmean_lognormal = [mean(θsMs_lognormal[s,par,:]) for s in axes(θsMs_lognormal, 1)]
-  θsd_lognormal = [std(θsMs_lognormal[s,par,:]) for s in axes(θsMs_lognormal, 1)]
+  θmean_lognormal = [mean(θsIs_lognormal[s,par,:]) for s in axes(θsIs_lognormal, 1)]
+  θsd_lognormal = [std(θsIs_lognormal[s,par,:]) for s in axes(θsIs_lognormal, 1)]
   scatter!(ax, θmean_lognormal, θsd_lognormal, label="lognormal") 
   axislegend(ax, unique=true)
   fig

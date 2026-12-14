@@ -15,9 +15,9 @@ For a specific prob, provide functions that specify details
 optionally
 - `get_hybridproblem_n_batchmax`, defaults to individuals in first batch of train_dataloader
 - `gen_hybridproblem_synthetic`
-- `get_hybridproblem_float_type` (defaults to `eltype(θM)`)
+- `get_hybridproblem_float_type` (defaults to `eltype(θI)`)
 - `get_hybridproblem_cor_ends` (defaults to include all correlations: 
-  `(P = [length(θP)], M = [length(θM)])`)
+  `(P = [length(θP)], I = [length(θI)])`)
 - `get_hybridproblem_pbmpar_covars` (defaults to empty tuple)
 """
 abstract type AbstractHybridProblem end;
@@ -38,7 +38,7 @@ end
 """
         compute_penalty(::PenaltyComputerOrFunction, 
             y_pred::AbstractMatrix, addq_pred::AbstractMatrix, 
-            θMs::AbstractMatrix, θP::AbstractVector, 
+            θIs::AbstractMatrix, θP::AbstractVector, 
             i_indiv_train::AbstractVector{<:Int}, 
             ϕq::AbstractVector)
 Add additional loss terms during the HVI fit.
@@ -54,7 +54,7 @@ ML-parameters, and the solver accept a function to add additional loss terms.
 Arguments
 - y_pred::AbstractMatrix: Observations
 - addq_pred::AbstractMatrix: Additional quantities computed by the PBM
-- θMs_tr::AbstractMatrix: site parameters (with sites in rows and parameters in columns)
+- θIs_tr::AbstractMatrix: site parameters (with sites in rows and parameters in columns)
 - θP::AbstractVector: global parameters
 - i_indiv_train: indices of sites in the minibatch, useful for using precoputed quantities
   Note, that this refers to index of the site within the training dataset
@@ -77,10 +77,10 @@ end
 struct ZeroPenaltyComputer <: AbstractPenaltyComputer end
 function compute_penalty(
     ::ZeroPenaltyComputer,
-    y_pred::AbstractMatrix, addq_pred::AbstractMatrix, θMs_tr::AbstractMatrix, θP::AbstractVector, 
+    y_pred::AbstractMatrix, addq_pred::AbstractMatrix, θIs_tr::AbstractMatrix, θP::AbstractVector, 
     itrain_sites::AbstractVector,
     ϕq::AbstractVector)
-    return (; penalty = fill(zero(eltype(θMs_tr)), size(θMs_tr,1)))
+    return (; penalty = fill(zero(eltype(θIs_tr)), size(θIs_tr,1)))
 end
 
 
@@ -136,11 +136,11 @@ end
 
 Construct the process-based model applicator that computes predictions for 
 a sample of parameters for a single individual.
-`f(θP::AbstractMatrix, θMs::AbstractMatrix, x::AbstractVector) -> AbstractVector`
+`f(θP::AbstractMatrix, θIs::AbstractMatrix, x::AbstractVector) -> AbstractVector`
 
 with
 - θP: calibrated parameters that are constant across individuals (each column a sample)
-- θMs: calibrated parameters that vary across individuals
+- θIs: calibrated parameters that vary across individuals
 - x: drivers for given site
 returns a Vector of predictions
 
@@ -168,7 +168,7 @@ function get_hybridproblem_neg_logden_obs end
 """
     get_hybridproblem_par_templates(::AbstractHybridProblem; scenario)
 
-Provide a template tuple of ComponentVectors `θP` and `θM` 
+Provide a template tuple of ComponentVectors `θP` and `θI` 
 at unconstrained (original) scale.
 """
 function get_hybridproblem_par_templates end
@@ -178,7 +178,7 @@ function get_hybridproblem_par_templates end
 
 Return a NamedTuple of
 - `transP`: Bijectors.Transform for the global PBM parameters, θP
-- `transM`: Bijectors.Transform for the single-site PBM parameters, θM
+- `transI`: Bijectors.Transform for the single-site PBM parameters, θI
 """
 function get_hybridproblem_transforms end
 
@@ -224,7 +224,7 @@ end
 Setup synthetic data, a NamedTuple of
 - xM: matrix of covariates, with one column per site
 - θP_true: vector global process-model parameters
-- θMs_true: matrix of site-varying process-model parameters, with 
+- θIs_true: matrix of site-varying process-model parameters, with 
 - xP: Vector of process-model drivers, with an entry per site
 - y_true: matrix of site-specific observations with one column per site
 - y_o: observations with added noise
@@ -234,10 +234,10 @@ function gen_hybridproblem_synthetic end
 """
     get_hybridproblem_float_type(::AbstractHybridProblem; scenario)
 
-Determine the FloatType for given problem, defaults eltype of θM parameter template
+Determine the FloatType for given problem, defaults eltype of θI parameter template
 """
 function get_hybridproblem_float_type(prob::AbstractHybridProblem; scenario)
-    return eltype(get_hybridproblem_par_templates(prob; scenario).θM)
+    return eltype(get_hybridproblem_par_templates(prob; scenario).θI)
 end
 
 """
@@ -357,12 +357,12 @@ end
 """
     get_hybridproblem_priors(::AbstractHybridProblem; scenario)
 
-Return a dictionary of marginal prior distributions for components in `θP` and `θM`.
+Return a dictionary of marginal prior distributions for components in `θP` and `θI`.
 Defaults for each component `θ` to `Normal(θ, max(θ, 1.0))` from parameter templates.
 """
 function get_hybridproblem_priors(prob::AbstractHybridProblem; scenario = ())
     pt = get_hybridproblem_par_templates(prob; scenario)
-    θ = vcat(pt.θP, pt.θM)   
+    θ = vcat(pt.θP, pt.θI)   
     Dict(keys(θ) .=> Normal.(CA.getdata(θ), max.(CA.getdata(θ), one(eltype(θ))))) 
 end
 
@@ -372,7 +372,7 @@ end
 Specify blocks in correlation matrices among parameters.
 Returns a NamedTuple.
 - `P`: correlations among global parameters
-- `M`: correlations among ML-predicted parameters
+- `I`: correlations among ML-predicted parameters
 
 Subsets ofparameters that are correlated with other but not correlated with
 parameters of other subranges are specified by indicating the starting position
@@ -385,7 +385,7 @@ with each other then this block starts at position 1: `(P=(1,3), M=(1,))`.
 """
 function get_hybridproblem_cor_ends(prob::AbstractHybridProblem; scenario = ())
     pt = get_hybridproblem_par_templates(prob; scenario)
-    (P = [length(pt.θP)], M = [length(pt.θM)])
+    (P = [length(pt.θP)], I = [length(pt.θI)])
 end
 
 """
@@ -405,12 +405,12 @@ Return a NamedTuple of ComponentVectors of initial parameters for given problem
 """
 function get_hybridproblem_initial_ϕc(prob::AbstractHybridProblem; scenario=(), n_MC=3)
     par_templates = get_hybridproblem_par_templates(prob; scenario)
-    (; transM, transP) = get_hybridproblem_transforms(prob; scenario)
+    (; transI, transP) = get_hybridproblem_transforms(prob; scenario)
     cor_ends = get_hybridproblem_cor_ends(prob; scenario)
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
     (;ϕqPc, ϕqIc) = create_hybrid_ϕuncs(approx_spec, par_templates.θP; 
         cor_ends=get_hybridproblem_cor_ends(prob; scenario))
-    init_hybrid_ϕuncs!(ϕqPc, ϕqIc, approx_spec; cor_ends, transM, transP, par_templates.θM, par_templates.θP)
+    init_hybrid_ϕuncs!(ϕqPc, ϕqIc, approx_spec; cor_ends, transI, transP, par_templates.θI, par_templates.θP)
     _, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
     ϕc = (;ϕg = copy(CA.getdata(ϕg0)), ϕqP = ϕqPc, ϕqI = ϕqIc) 
 end

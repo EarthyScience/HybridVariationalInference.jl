@@ -63,7 +63,7 @@ block respectively, spanning all parameters.
 ```{julia}
 #|  output: true
 pt = get_hybridproblem_par_templates(prob)
-cor_ends0 = (P=[length(pt.θP)], M=[length(pt.θM)]) 
+cor_ends0 = (P=[length(pt.θP)], I=[length(pt.θI)]) 
 ```
 
 The following specification models one-entry blocks for each each parameter
@@ -72,7 +72,7 @@ independently with not modelling any correlations between them.
 
 ```{julia}
 #|  output: true
-cor_ends = (P=[length(pt.θP)], M=1:length(pt.θM)) 
+cor_ends = (P=[length(pt.θP)], I=1:length(pt.θI)) 
 ```
 
 ## Update the problem and redo the inversion
@@ -109,16 +109,16 @@ solver = HybridPosteriorSolver(; alg=Adam(0.02), n_MC=3)
 First, draw a sample.
 ```{julia}
 n_sample_pred = 400
-(; y, θsP, θsMs_tr) = predict_hvi(Random.default_rng(), probo_cor; n_sample_pred)
-(y_cor, θsP_cor, θsMs_tr_cor) = (y, θsP, θsMs_tr)
-(; y, θsP, θsMs_tr) = predict_hvi(Random.default_rng(), probo_ind; n_sample_pred)
-(y_ind, θsP_ind, θsMs_tr_ind) = (y, θsP, θsMs_tr)
+(; y, θsP, θsIs_tr) = predict_hvi(Random.default_rng(), probo_cor; n_sample_pred)
+(y_cor, θsP_cor, θsIs_tr_cor) = (y, θsP, θsIs_tr)
+(; y, θsP, θsIs_tr) = predict_hvi(Random.default_rng(), probo_ind; n_sample_pred)
+(y_ind, θsP_ind, θsIs_tr_ind) = (y, θsP, θsIs_tr)
 ```
 
 ```{julia}
 #|  output: true
 i_site = 1
-θ1 = vcat(θsP_ind, θsMs_tr_ind[i_site,:,:])
+θ1 = vcat(θsP_ind, θsIs_tr_ind[i_site,:,:])
 θ1_nt = NamedTuple(k => CA.getdata(θ1[k,:]) for k in keys(θ1[:,1])) # 
 plt = pairplot(θ1_nt)
 ```
@@ -143,11 +143,11 @@ fig
 #|  output: true
 plot_sd_vs_mean = (par) -> begin
   fig = Figure(); ax = Axis(fig[1,1], xlabel="mean($par)",ylabel="sd($par)")
-  θmean_cor = [mean(θsMs_tr_cor[s,par,:]) for s in axes(θsMs_tr_cor, 1)]
-  θsd_cor = [std(θsMs_tr_cor[s,par,:]) for s in axes(θsMs_tr_cor, 1)]
+  θmean_cor = [mean(θsIs_tr_cor[s,par,:]) for s in axes(θsIs_tr_cor, 1)]
+  θsd_cor = [std(θsIs_tr_cor[s,par,:]) for s in axes(θsIs_tr_cor, 1)]
   scatter!(ax, θmean_cor, θsd_cor, label="correlated") 
-  θmean_ind = [mean(θsMs_tr_ind[s,par,:]) for s in axes(θsMs_tr_ind, 1)]
-  θsd_ind = [std(θsMs_tr_ind[s,par,:]) for s in axes(θsMs_tr_ind, 1)]
+  θmean_ind = [mean(θsIs_tr_ind[s,par,:]) for s in axes(θsIs_tr_ind, 1)]
+  θsd_ind = [std(θsIs_tr_ind[s,par,:]) for s in axes(θsIs_tr_ind, 1)]
   scatter!(ax, θmean_ind, θsd_ind, label="independent") 
   axislegend(ax, unique=true)
   fig

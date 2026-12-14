@@ -57,7 +57,7 @@ _xP = probo.train_dataloader.data[2]
 tmp = predict_point_hvi(rng, probo, xM = _xM, xP = _xP)
 
 f_batch = PBMPopulationApplicatorTr(
-  f_doubleMM_sites, probo.n_batch; probo.θP, probo.θM, θFix, xPvec=_xP_batch[:,1])
+  f_doubleMM_sites, probo.n_batch; probo.θP, probo.θI, θFix, xPvec=_xP_batch[:,1])
 probo = HybridProblem(probo; f_batch)
 ```
 ## Sample the posterior
@@ -72,21 +72,21 @@ rng = StableRNG(112)
 n_sample_pred = 400
 sampP, sampI = sample_posterior(rng, probo, res_solve.ϕc; n_sample_pred)
 θsP = sampP.θsP
-θsMs = sampI.θsM
+θsIs = sampI.θsI
 y = sampI.y;
 ```
 
 Lets look at the results.
 ```{julia}
 #|  output: true
-size(θsP), size(θsMs) 
+size(θsP), size(θsIs) 
 ```
 The second dimension is the number of samples, the last dimension of sampI is the
 individual, for which predictions is done.
 
 They are ComponentArrays with the parameter dimension names that can be used:
 ```{julia}
-θsMs[:r1,1:3,1] # 3 samples of the first site of parameter r1
+θsIs[:r1,1:3,1] # 3 samples of the first site of parameter r1
 ```
 
 ## Corner plots
@@ -99,7 +99,7 @@ Here, we plot the global parameters and the site-parameters for the first site.
 ```{julia}
 #|  output: true
 i_site = 1
-θ1 = vcat(θsP, θsMs[:,:,i_site])
+θ1 = vcat(θsP, θsIs[:,:,i_site])
 θ1_nt = NamedTuple(k => CA.getdata(θ1[k,:]) for k in keys(θ1[:,1])) # 
 plt = pairplot(θ1_nt)
 ```
@@ -115,7 +115,7 @@ covariances among parameters.
 ```{julia}
 #| eval: false
 #| echo: false
-probo.θP, probo.θM 
+probo.θP, probo.θI 
 ```
 
 
@@ -130,8 +130,8 @@ standard deviation.
 ```{julia}
 #|  output: true
 par = :K1
-θmean = [mean(θsMs[par,:,s]) for s in axes(θsMs, 3)]
-θsd = [std(θsMs[par,:,s]) for s in axes(θsMs, 3)]
+θmean = [mean(θsIs[par,:,s]) for s in axes(θsIs, 3)]
+θsd = [std(θsIs[par,:,s]) for s in axes(θsIs, 3)]
 fig = Figure(); ax = Axis(fig[1,1], xlabel="mean($par)",ylabel="sd($par)")
 scatter!(ax, θmean, θsd) 
 fig
@@ -149,7 +149,7 @@ of site parameters at unconstrained scale that is assumed to
 be equal across sites.
 It can be extracted using function [`get_hybridproblem_correlation_Ms`](@ref).
 
-The actual inversion estimates parameters in component `ρsM` that construct the
+The actual inversion estimates parameters in component `ρsI` that construct the
 Cholesky factor of the correlation matrix.
 
 ```{julia}
@@ -179,8 +179,8 @@ predicted magnitude across sites.
 ```{julia}
 #|  output: true
 i_obs = 4
-ymean = [mean(y[i_obs,:,s]) for s in axes(θsMs, 3)]
-ysd = [std(y[i_obs,:,s]) for s in axes(θsMs, 3)]
+ymean = [mean(y[i_obs,:,s]) for s in axes(θsIs, 3)]
+ysd = [std(y[i_obs,:,s]) for s in axes(θsIs, 3)]
 fig = Figure(); ax = Axis(fig[1,1], xlabel="mean(y$i_obs)",ylabel="sd(y$i_obs)")
 scatter!(ax, ymean, ysd) 
 fig

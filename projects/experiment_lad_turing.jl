@@ -35,7 +35,7 @@ end
     logx ~ Normal(0.0,2.0)
     x = exp(logx)
     y ~ Normal(x, 1.0)
-    #    Turing.@addlogprob! (-sum(ζP) -sum(ζMs))
+    #    Turing.@addlogprob! (-sum(ζP) -sum(ζIs))
 end
 @model function mζ_corminus(y,::Type{T} = Float64) where {T}
     logx ~ Normal(0.0,2.0)

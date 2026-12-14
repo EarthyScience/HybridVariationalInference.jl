@@ -45,7 +45,7 @@ scen = CP._val_value(scenario)
     n_MC = 3; n_MC_val = Val(3)
     rng = StableRNG(1234)
     n_indiv_train  = get_hybridproblem_n_indiv_train(prob0; scenario)
-    (; xM, θP_true, θMs_true, xP,  y_true,  y_o, y_unc,) = gen_hybridproblem_synthetic(rng, prob0; scenario);
+    (; xM, θP_true, θIs_true, xP,  y_true,  y_o, y_unc,) = gen_hybridproblem_synthetic(rng, prob0; scenario);
     n_batchmax = get_hybridproblem_n_batchmax(prob0; scenario)
     i_indiv_batch = 10 .+ (1:n_batchmax)
 
@@ -79,9 +79,9 @@ scen = CP._val_value(scenario)
     par_templates = get_hybridproblem_par_templates(prob0; scenario)
     @assert n_batchmax >= length(i_indiv_batch)
     n_θP = length(par_templates.θP)
-    n_θM = length(par_templates.θM)
-    rnormPM = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC, n_indiv = n_batchmax)
-    rnormPM_point = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θM, n_MC=1, n_indiv = n_batchmax)
+    n_θI = length(par_templates.θI)
+    rnormPM = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC, n_indiv = n_batchmax)
+    rnormPM_point = CP.prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=1, n_indiv = n_batchmax)
 
     local  rng1, ϕ, sample_args, primal
     ϕ = map(CA.getdata, ϕc)
@@ -95,10 +95,10 @@ scen = CP._val_value(scenario)
     intϕqP = get_concrete(ComponentArrayInterpreter(ϕqP))
     intϕqI = get_concrete(ComponentArrayInterpreter(ϕqI))
     cor_ends = get_hybridproblem_cor_ends(prob0; scenario)
-    (; transP, transM) = get_hybridproblem_transforms(prob0; scenario)
+    (; transP, transI) = get_hybridproblem_transforms(prob0; scenario)
     sample_args = (;
         approx, g, is_testmode = true, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transM, n_indiv_train)
+        transP, transI, n_indiv_train)
     primal = CP.neg_elbo_sites!(h0, CP.NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
     function loop_neg_elbo_sites!(n, h0, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
         for _ in 1:n
@@ -163,7 +163,7 @@ end
     # ϕ = (;ϕg=ϕgv, ϕqP, ϕqI)
     # sample_args = (;
     #     approx, g, is_testmode = true, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-    #     transP, transM)
+    #     transP, transI)
     # primal = CP.neg_elbo_sites!(h0_point, CP.NegLogDensity(), ϕ, rnormPM_point, sample_args, indiv_args, nljoint_args_fix)
     # dϕ, _ = CP.grad_neg_elbo_sites_enzyme(
     #     h0_point, (;), CP.NegLogDensity(), ϕ, rnormPM_point, sample_args, indiv_args, nljoint_args_fix,
@@ -175,15 +175,15 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
     # call_only = false
     # in order to test inversion, set the dataloader to the synthetic data
     rng1 = rng = StableRNG(111)
-    local xM, xP, y_o, y_unc, θP_true, θMs_true, y_true
-    (; xM, xP, y_o, y_unc, θP_true, θMs_true, y_true) = HVI.gen_hybridproblem_synthetic(rng1, prob0; scenario)
+    local xM, xP, y_o, y_unc, θP_true, θIs_true, y_true
+    (; xM, xP, y_o, y_unc, θP_true, θIs_true, y_true) = HVI.gen_hybridproblem_synthetic(rng1, prob0; scenario)
     # constrain to training dataset
     n_indiv_all = size(y_o,2)
     i_indiv_test = HVI.get_i_sites_test(prob0; scenario)
     i_indiv = setdiff(1:n_indiv_all, i_indiv_test)
     n_indiv_train = length(i_indiv)
-    (; xM, xP, y_o, y_unc, θMs_true, y_true) = map(
-        (; xM, xP, y_o, y_unc, θMs_true, y_true)) do x
+    (; xM, xP, y_o, y_unc, θIs_true, y_true) = map(
+        (; xM, xP, y_o, y_unc, θIs_true, y_true)) do x
         x[:,i_indiv]
     end
     prob = HybridProblem(prob0; scenario) # test transferring all components
@@ -224,12 +224,12 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
 
     if !call_only
         @test hp.θsP[:,1] ≈ θP_true atol=0.05
-        @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
+        @test mean(abs.(hi_agg.θsI .- θIs_true)) < 0.05
     end
-    #hi_agg.θsM .- θMs_true
+    #hi_agg.θsI .- θIs_true
     () -> begin
-        scatterplot(θMs_true[1,:], hi_agg.θsM[1,:])
-        scatterplot(θMs_true[2,:], hi_agg.θsM[2,:])
+        scatterplot(θIs_true[1,:], hi_agg.θsI[1,:])
+        scatterplot(θIs_true[2,:], hi_agg.θsI[2,:])
         exp.(res.ϕc.ϕqP.μζP)
         #@test exp.(intϕqP(res.ϕ.ϕqP).μζP) ≈ θP_true atol = 0.1
         # run forward
@@ -238,7 +238,7 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
         hpt, hi_aggt = HVI.predict_point(prob, ϕ_tmp; scenario, elbo_helpers = res.h0)
         # @usingany UnicodePlots
         i_obs = 3
-        #scatterplot(hi_agg.θsM[i_obs,:], θMs_true[i_obs,:])
+        #scatterplot(hi_agg.θsI[i_obs,:], θIs_true[i_obs,:])
         scatterplot(y_true[i_obs,:], hi_agg.y[i_obs,:])
         scatterplot(y_true[i_obs,:], hi_agg0.y[i_obs,:])
         scatterplot(y_true[i_obs,:], hi_aggt.y[i_obs,:])
@@ -246,8 +246,8 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
         sum(abs2, hi_agg0.y .- y_true)
         sum(abs2, hi_agg.y .- y_true)
         sum(abs2, hi_aggt.y .- y_true) # with true ζP much worse?
-        scatterplot(θMs_true[1,:], hi_agg.θsM[1,:], )
-        scatterplot(θMs_true[2,:], hi_agg.θsM[2,:])
+        scatterplot(θIs_true[1,:], hi_agg.θsI[1,:], )
+        scatterplot(θIs_true[2,:], hi_agg.θsI[2,:])
     end
     # test on providing data as tuple rather than dataloader
     data_full = get_hybridproblem_train_dataloader(prob; scenario).data
@@ -273,17 +273,17 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
     @test eltype(hp_stat[1]) == eltype(hp_stat[2]) == eltype(ϕ0c.ϕqP)
     hp_stat.θsP[1,:]  
     #hp_stat.θsP[2,:]  # fails with :omitr0
-    hi_agg_stat.θsM[1,:,1]
+    hi_agg_stat.θsI[1,:,1]
     hp = map(x -> x[:,Val(:mean)], hp_stat)
     hi_agg = map(x -> x[:,Val(:mean),:], hi_agg_stat)
     if !call_only 
         @test hp.θsP ≈ θP_true atol=0.2
-        @test mean(abs.(hi_agg.θsM .- θMs_true)) < 0.05
+        @test mean(abs.(hi_agg.θsI .- θIs_true)) < 0.05
         hi_std = map(x -> x[:,Val(:std),:], hi_agg_stat)
-        hi_std.θsM[:,1]  # indiv_1
-        hi_std.θsM[:,2]  # indiv_2  same magnitude
-        hi_agg.θsM[:,1]  
-        hi_agg.θsM[:,2]  
+        hi_std.θsI[:,1]  # indiv_1
+        hi_std.θsI[:,2]  # indiv_2  same magnitude
+        hi_agg.θsI[:,1]  
+        hi_agg.θsI[:,2]  
         # TODO test changed uncertainty and correlation
         @test res_elbo.ϕc.ϕqP.logσ_ζP != ϕ0c.ϕqP.logσ_ζP
         hcat(exp.(res_elbo.ϕc.ϕqP.logσ_ζP),exp.(ϕ0c.ϕqP.logσ_ζP))
@@ -298,8 +298,8 @@ function test_scen(sceanrio::Val{scen}; call_only = false) where scen
         );
     @test keys(hp_samp.θsP[:,1]) == keys(θP_true)
     @test size(hp_samp.θsP,2) == n_sample_pred
-    @test keys(hi_agg_samp.θsM[:,1,1]) == keys(θMs_true[:,1])
-    @test size(hi_agg_samp.θsM)[2:3] == (n_sample_pred, n_indiv_train)
+    @test keys(hi_agg_samp.θsI[:,1,1]) == keys(θIs_true[:,1])
+    @test size(hi_agg_samp.θsI)[2:3] == (n_sample_pred, n_indiv_train)
     #
     # compare prediction uncertainty with observation uncertainty
     pred = hi_agg_samp.y

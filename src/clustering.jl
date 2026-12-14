@@ -86,7 +86,7 @@ end
 
 function extract_MLpred(probo, xM; scenario = Val(()))
     g, ϕg0 = get_hybridproblem_MLapplicator(probo; scenario)
-    n_θ = HybridVariationalInference.get_numberof_θM(probo.approx, ϕg0)
+    n_θ = HybridVariationalInference.get_numberof_θI(probo.approx, ϕg0)
     ζ = g(xM, probo.ϕg)
     X = ζ'[:,1:n_θ]
     (;σP, σMs) = get_marginal_std(probo, xM; scenario)

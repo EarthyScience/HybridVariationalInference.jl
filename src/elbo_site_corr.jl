@@ -25,7 +25,7 @@ function sample_ζsP!(μζP, ζsP_resid, logσ_ζP,
         U = LinearAlgebra.UpperTriangular(view(Ul, 1:length(r), 1:length(r)))
         ρsP_r = view(ρsP, ρ_start:ρ_end)
         _setU_scaled!(U, ρsP_r)
-        # rotate the noise in place into ζsM[r,:], then scale and add the mean
+        # rotate the noise in place into ζsI[r,:], then scale and add the mean
         ζsP_resid_r = view(ζsP_resid, r, :)
         mul!(ζsP_resid_r, U', rnorm_r)
         #ζsP_r .= μζP_r .+ exp.(logσ_ζP_r) .* ζsP_r # allocates more than loop with Enzyme 
@@ -54,83 +54,83 @@ function prepare_sample_buffers(
     #     nb = zcor_ends[ib] - zcor_ends[ib-1]
     #     U = UpperTriangular(diagm(ones(nb))) 
     # end for ib in axes(cor_ends, 1))
-    n_θM = cor_ends[end]
-    U = Matrix{TF}(undef, n_θM, n_θM)
+    n_θI = cor_ends[end]
+    U = Matrix{TF}(undef, n_θI, n_θI)
     (;U)
 end
 
-function sample_ζsM!(ζsM, logσ_ζM, 
+function sample_ζsI!(ζsI, logσ_ζI, 
     approx::Union{AbstractMeanHVIApproximation, MeanUniScalingHVIApproximation}, 
     rnorm, ϕqIc::AbstractVector{T}, ϕm::Union{AbstractVector, AbstractMatrix}, 
-    cor_endsM, sample_buffers::NamedTuple) where T
-    n_θM, n_MC = size(ζsM)
-    @assert size(rnorm) == (n_θM, n_MC)
-    #logσ_ζM .= view(ϕqc, Val(:logσ_ζM))
-    set_marginal_logσ!(logσ_ζM, approx, ϕqIc, ϕm)
-    @assert size(ϕm,1) >= n_θM
+    cor_endsI, sample_buffers::NamedTuple) where T
+    n_θI, n_MC = size(ζsI)
+    @assert size(rnorm) == (n_θI, n_MC)
+    #logσ_ζI .= view(ϕqc, Val(:logσ_ζI))
+    set_marginal_logσ!(logσ_ζI, approx, ϕqIc, ϕm)
+    @assert size(ϕm,1) >= n_θI
     assert_ϕm(ϕm, n_MC) # dispatch on vector or matrix
-    ρsM = view(ϕqIc, Val(:ρsM))
-    zcor_ends = OneBasedVectorWithZero(cor_endsM)
+    ρsI = view(ϕqIc, Val(:ρsI))
+    zcor_ends = OneBasedVectorWithZero(cor_endsI)
     Ul = sample_buffers.U
     # ib = 1
     ρ_start = 1
-    for ib in axes(cor_endsM, 1)
+    for ib in axes(cor_endsI, 1)
         r = (zcor_ends[ib-1]+1):zcor_ends[ib]
-        μζM_r = view_ϕm(ϕm, r)           # dispatch
+        μζI_r = view_ϕm(ϕm, r)           # dispatch
         rnorm_r = view(rnorm, r, :)
-        logσ_ζM_r = view(logσ_ζM, r)
+        logσ_ζI_r = view(logσ_ζI, r)
         ρ_end = ρ_start-1 + sumn(length(r)-1)
         #U = UpperTriangular(diagm(ones(length(r)))) # TODO preallocate
         #U = sample_buffers.Us[ib] # preallocated UpperTriangular matrix
         U = LinearAlgebra.UpperTriangular(view(Ul, 1:length(r), 1:length(r)))
-        ρsM_r = view(ρsM, ρ_start:ρ_end)
-        _setU_scaled!(U, ρsM_r)
-        # rotate the noise in place into ζsM[r,:], then scale and add the mean
-        ζsM_r = view(ζsM, r, :)
-        mul!(ζsM_r, U', rnorm_r)
-        ζsM_r .= μζM_r .+ exp.(logσ_ζM_r) .* ζsM_r
+        ρsI_r = view(ρsI, ρ_start:ρ_end)
+        _setU_scaled!(U, ρsI_r)
+        # rotate the noise in place into ζsI[r,:], then scale and add the mean
+        ζsI_r = view(ζsI, r, :)
+        mul!(ζsI_r, U', rnorm_r)
+        ζsI_r .= μζI_r .+ exp.(logσ_ζI_r) .* ζsI_r
         # add diagonals of U to logσ
         #   diagonal elements of scaled transformation σ_i = σζ_i U_ii 
-        logσ_ζM_r .+= log.(diagview(U))  # U <=1: decreases logσ_ζ
+        logσ_ζI_r .+= log.(diagview(U))  # U <=1: decreases logσ_ζ
         ρ_start = ρ_end + 1
     end
-    @assert ρ_start-1 == length(ρsM)
+    @assert ρ_start-1 == length(ρsI)
     nothing         
 end
 
-function set_marginal_logσ!(logσ_ζMs, ::AbstractMeanHVIApproximation, ϕqc, ϕm::AbstractArray{T}) where T
-    ζMs = ϕm
-    # TODO change to coef_logσ_ζMs (std rather than variance)
-    intercept = view(view(ϕqc, Val(:coef_logσ_ζMs)), :, 1)
-    slope = view(view(ϕqc, Val(:coef_logσ_ζMs)), :, 2)
-    n_θM = length(logσ_ζMs)
-    n_MC = size(ζMs,2)
-    @assert length(intercept) == n_θM <= size(ζMs,1)
-    logσ_ζMs .= zero(eltype(logσ_ζMs))
+function set_marginal_logσ!(logσ_ζIs, ::AbstractMeanHVIApproximation, ϕqc, ϕm::AbstractArray{T}) where T
+    ζIs = ϕm
+    # TODO change to coef_logσ_ζIs (std rather than variance)
+    intercept = view(view(ϕqc, Val(:coef_logσ_ζIs)), :, 1)
+    slope = view(view(ϕqc, Val(:coef_logσ_ζIs)), :, 2)
+    n_θI = length(logσ_ζIs)
+    n_MC = size(ζIs,2)
+    @assert length(intercept) == n_θI <= size(ζIs,1)
+    logσ_ζIs .= zero(eltype(logσ_ζIs))
     for j in 1:n_MC
-        logσ_ζMs .+= intercept .+ slope .* view(ζMs, :, j)
+        logσ_ζIs .+= intercept .+ slope .* view(ζIs, :, j)
     end
-    logσ_ζMs ./= T(n_MC)
-    logσ_ζMs
+    logσ_ζIs ./= T(n_MC)
+    logσ_ζIs
 end
-function set_marginal_logσ!(logσ_ζMs, approx::Union{MeanUniScalingHVIApproximation}, ϕqc, ϕm) 
-    n_θM = length(view(ϕqc, Val(:logσ_ζI_offsets))) + 1
-    ϕm_scaling = ϕm[n_θM+1]
+function set_marginal_logσ!(logσ_ζIs, approx::Union{MeanUniScalingHVIApproximation}, ϕqc, ϕm) 
+    n_θI = length(view(ϕqc, Val(:logσ_ζI_offsets))) + 1
+    ϕm_scaling = ϕm[n_θI+1]
     logσ_par_offsets = OneBasedVectorWithZero(view(ϕqc, Val(:logσ_ζI_offsets))) # zero based 
-    @assert length(logσ_par_offsets) + 1 == n_θM
+    @assert length(logσ_par_offsets) + 1 == n_θI
     logσ_site_offset = logit(ϕm_scaling) # (0..1)->(-Inf, +Inf), 0.5->0
     #
-    logσ_ζMs .= approx.logσ_ζI_base .+ @view(logσ_par_offsets[0:end]) .+ logσ_site_offset
-    #logσ_ζMs .= logσ_ζI_base .+ logσ_par_offsets[0:end] .+ logσ_site_offset
-    #exp.(logσ_ζMs)
-    logσ_ζMs
+    logσ_ζIs .= approx.logσ_ζI_base .+ @view(logσ_par_offsets[0:end]) .+ logσ_site_offset
+    #logσ_ζIs .= logσ_ζI_base .+ logσ_par_offsets[0:end] .+ logσ_site_offset
+    #exp.(logσ_ζIs)
+    logσ_ζIs
 end
 
 function prepare_ind_sample_buffers(
     approx::Union{AbstractMeanHVIApproxSpec,MeanUniScalingHVIApproxSpec}, 
-    cor_endsM, template_TF::AbstractArray{TF}) where TF
-    n_θM = cor_endsM[end]
-    U = Matrix{TF}(undef, n_θM, n_θM)
+    cor_endsI, template_TF::AbstractArray{TF}) where TF
+    n_θI = cor_endsI[end]
+    U = Matrix{TF}(undef, n_θI, n_θI)
     (; U)
 end
 

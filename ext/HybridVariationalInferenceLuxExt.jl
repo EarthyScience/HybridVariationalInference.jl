@@ -98,11 +98,11 @@ end
 
 
 # function HVI.HybridProblem(rng::AbstractRNG, 
-#     θP::CA.ComponentVector, θM::CA.ComponentVector, g_chain::Chain, 
+#     θP::CA.ComponentVector, θI::CA.ComponentVector, g_chain::Chain, 
 #     args...; device = gpu_device(), kwargs...)
 #     # constructor with SimpleChain
-#     g, ϕg = construct_ChainsApplicator(rng, g_chain, eltype(θM); device)
-#     HybridProblem(θP, θM, g, ϕg, args...; kwargs...)
+#     g, ϕg = construct_ChainsApplicator(rng, g_chain, eltype(θI); device)
+#     HybridProblem(θP, θI, g, ϕg, args...; kwargs...)
 # end
 
 end # module

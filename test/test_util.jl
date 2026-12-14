@@ -31,9 +31,9 @@ end
 
 @testset "VcatCAs vector" begin
     # need [] to compare with scalars, because it returns a zero-dimenstional view
-    n_θP = 2; n_θM = 3
+    n_θP = 2; n_θI = 3
     pt = CA.ComponentVector(NamedTuple(Symbol("p"*string(i)) => i for i in 1:n_θP))
-    mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θM))
+    mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θI))
     ft = CA.ComponentVector{eltype(pt)}()
     templates = (pt,mt,ft)
     axs = map(cv -> CA.getaxes(cv)[1], templates)
@@ -42,7 +42,7 @@ end
     @test (@inferred HVI.viewindex(ccat, Val(:p1)))[] == pt.p1
     @test HVI.viewindex(ccat, Val(:m2))[] == mt.m2
     @test_throws ErrorException HVI.viewindex(ccat, Val(:non_existing)) 
-    alloc_VcatCMs(templates, θsPv, θsMv, θFixm0) = @allocated HVI.VcatCAs(templates, θsPv, θsMv, θFixm0)
+    alloc_VcatCMs(templates, θsPv, θsIv, θFixm0) = @allocated HVI.VcatCAs(templates, θsPv, θsIv, θFixm0)
     @test alloc_VcatCMs(axs, templates...) == 0
     # @test alloc_VcatCMs(templates, templates...) > 0 # allocates, use axs
     sum_view(ccat, valsym, cols...) = sum(HVI.viewindex(ccat, valsym, cols...))
@@ -67,33 +67,33 @@ end
 end
 
 @testset "VcatCAs matrix" begin
-    n_MC = 4; n_θP = 2; n_θM = 3
+    n_MC = 4; n_θP = 2; n_θI = 3
     pt = CA.ComponentVector(NamedTuple(Symbol("p"*string(i)) => i for i in 1:n_θP))
-    mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θM))
+    mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θI))
     ft = CA.ComponentVector{eltype(pt)}()
     m1 = rand(n_θP,n_MC)
-    m2 = rand(n_θM,n_MC)
+    m2 = rand(n_θI,n_MC)
     m1c = CA.ComponentMatrix(m1, CA.getaxes(pt)[1], CA.FlatAxis())
     m2c = CA.ComponentMatrix(m2, CA.getaxes(mt)[1], CA.FlatAxis())
-    cv = CA.ComponentVector((;θsP = m1c, θsM = m2c))
+    cv = CA.ComponentVector((;θsP = m1c, θsI = m2c))
     θsPv = view(cv, Val(:θsP))
     θsPvc = CA.ComponentArray(view(cv, Val(:θsP)), CA.getaxes(m1c)) # reshaped view
-    θsMv = view(cv, Val(:θsM))
+    θsIv = view(cv, Val(:θsI))
     #θFixm0 = CA.ComponentMatrix(zeros(0, n_MC), (CA.FlatAxis(), CA.FlatAxis()))
     θFixm0 = zeros(0, n_MC)
     templates = (pt,mt,ft)
     axs = map(cv -> CA.getaxes(cv)[1], templates)
     #
-    ccat = @inferred HVI.VcatCAs(templates, θsPv, θsMv, θFixm0)
-    ccat = @inferred HVI.VcatCAs(axs, θsPv, θsMv, θFixm0)
-    @test ((axs, θsPv, θsMv, θFixm0) -> @allocated HVI.VcatCAs(axs, θsPv, θsMv, θFixm0))(
-        axs, θsPv, θsMv, θFixm0) == 0
-    # function loop_VcatCAs(n, axs, θsPv, θsMv, θFixm0)
+    ccat = @inferred HVI.VcatCAs(templates, θsPv, θsIv, θFixm0)
+    ccat = @inferred HVI.VcatCAs(axs, θsPv, θsIv, θFixm0)
+    @test ((axs, θsPv, θsIv, θFixm0) -> @allocated HVI.VcatCAs(axs, θsPv, θsIv, θFixm0))(
+        axs, θsPv, θsIv, θFixm0) == 0
+    # function loop_VcatCAs(n, axs, θsPv, θsIv, θFixm0)
     #     for i in 1:n
-    #         HVI.VcatCAs(axs, θsPv, θsMv, θFixm0)
+    #         HVI.VcatCAs(axs, θsPv, θsIv, θFixm0)
     #     end
     # end
-    # @profview_allocs loop_VcatCAs(10_000, axs, θsPv, θsMv, θFixm0)
+    # @profview_allocs loop_VcatCAs(10_000, axs, θsPv, θsIv, θFixm0)
     # @profview_allocs loop_VcatCAs(10_000, axs, m1c, m2c, θFixm0)
     @test @inferred HVI.viewindex(ccat, Val(:p1), :) == m1c[:p1, :]
     @test @inferred HVI.viewindex(ccat, Val(:p1), 1:2) == m1c[:p1, 1:2]
@@ -121,8 +121,8 @@ end
     # end
     @test HVI.viewindex(ccat, Val(:m2), :) == m2c[:m2, :]
     @test_throws ErrorException HVI.viewindex(ccat, Val(:non_existing), :) 
-    alloc_VcatCMs(templates, θsPv, θsMv, θFixm0) = @allocated HVI.VcatCAs(templates, θsPv, θsMv, θFixm0)
-    @test alloc_VcatCMs(axs, θsPv, θsMv, θFixm0) == 0
+    alloc_VcatCMs(templates, θsPv, θsIv, θFixm0) = @allocated HVI.VcatCAs(templates, θsPv, θsIv, θFixm0)
+    @test alloc_VcatCMs(axs, θsPv, θsIv, θFixm0) == 0
     #@test alloc_VcatCMs(templates, m1,m2,θFixm0) > 0 # allocates, use axs
     sum_view(ccat, valsym, cols...) = sum(HVI.viewindex(ccat, valsym, cols...))
     sum_view(ccat, Val(:m2))
@@ -131,13 +131,13 @@ end
     @test alloc_viewindex(ccat, Val(:m2), 1) == 0
     @test alloc_viewindex(ccat, Val(:m2), :) == 0
     @test view(ccat, Val(:m2), :) == m2c[:m2, :]
-    @test size(ccat) == size(vcat(θsPv, θsMv, θFixm0))
+    @test size(ccat) == size(vcat(θsPv, θsIv, θFixm0))
     @test eltype(ccat) == eltype(θsPv)
     #
     # eachcol
     it = eachcol(ccat)
     v1 = first(it)
-    @test CA.getdata(v1.cms[1]) == θsPv[:,1] #, θsMv[:,1], θFixm0[:,1])
+    @test CA.getdata(v1.cms[1]) == θsPv[:,1] #, θsIv[:,1], θFixm0[:,1])
     v1[Val(:p1)] == m1c[:p1, 1]
     for (i, vi) in enumerate(eachcol(ccat))
         @test vi[Val(:m2)] == m2c[:m2, i]
@@ -220,12 +220,12 @@ end
 @testset "VCat views" begin
     n_MC = 4
     n_obs = 6
-    n_θP = 2; n_θM = 3
+    n_θP = 2; n_θI = 3
     pt = CA.ComponentVector(NamedTuple(Symbol("p"*string(i)) => i for i in 1:n_θP))
-    mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θM))
+    mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θI))
     ft = CA.ComponentVector{eltype(pt)}()
     m1 = rand(n_θP,n_MC)
-    m2 = rand(n_θM,n_MC)
+    m2 = rand(n_θI,n_MC)
     m3 = rand(0,n_MC)
     m1c = CA.ComponentMatrix(m1, CA.getaxes(pt)[1], CA.FlatAxis())
     m2c = CA.ComponentMatrix(m2, CA.getaxes(mt)[1], CA.FlatAxis())
@@ -245,8 +245,8 @@ end
         x
     end
     function use_Vcat!(pred, θs, xPvec)
-        local n_θP, n_θM, n_MC, θsPc, θsMc
-        n_θP = 2; n_θM = 3
+        local n_θP, n_θI, n_MC, θsPc, θsIc
+        n_θP = 2; n_θI = 3
         #n_θ, n_MC = size(θs)
         #pred .= θs[:,1]
         n_obs = size(pred,1)
@@ -270,8 +270,8 @@ end
         pred
         # pred .= view(θs,1,:) + 
         # θsPc = view(θs, 1:n_θP, :)
-        # θsMc = view(θs, n_θP .+ (1:n_θM), :)
-        # pred .= (5 * sum(θsPc) + 3 * sum(θsMc)) / n_obs
+        # θsIc = view(θs, n_θP .+ (1:n_θI), :)
+        # pred .= (5 * sum(θsPc) + 3 * sum(θsIc)) / n_obs
     end
     y = zeros(n_obs, n_MC)
     nL1 = loop_Vcat!(1, y, m1, m2, m3, xPvec, vt)
