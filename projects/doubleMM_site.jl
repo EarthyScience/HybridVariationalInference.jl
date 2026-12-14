@@ -40,7 +40,7 @@ scenario = Val((:use_Lux,:usePopPBM,:use_rangescaling,:uniscaling,:omit_r0,))  #
 
 
 #------ setup synthetic data and training data loader
-function create_problem(; scenario)
+function create_problem(; scenario, shuffle=true)
     rng = StableRNG(115) # fix so that returns the same data for a given scenario
     prob0_ = HybridProblem(DoubleMM.DoubleMMCase(); scenario);
     (; xM, θP_true, θMs_true, xP,  y_true, y_o, y_unc
@@ -74,8 +74,8 @@ function create_problem(; scenario)
         i_indiv_train = 1:length(iall_indiv_train))
     train_dataloader = MLUtils.DataLoader(
         (train_data.xM, train_data.xP, train_data.y_o, train_data.y_unc, train_data.datarow_valid, 
-        train_data.i_indiv_train),
-        batchsize = n_batch, partial = false, shuffle=true)
+        train_data.i_indiv_train);
+        batchsize = n_batch, partial = false, shuffle)
     σ_o = exp.(y_unc[:, 1] / 2)
     # assign the train_loader, otherwise it each time creates another version of synthetic data
     prob0 = HybridProblem(prob0_; train_dataloader, test_data, n_indiv_train = n_indiv_train)
@@ -1220,6 +1220,85 @@ function compare_ζcorrection(rng_seed = 118)
             save("intermediate/pariplot_indiv_cors.svg", fig)
         end
     end
+end
+
+function inspect_parcost_fluct()
+    hvi_scenario = Val((:use_rangescaling, :covarK2, :linear_popcovar))
+    combine_scenarios = (scenario::Val{scen}, hvi_scenario::Val{hvi_scen}) where {scen, hvi_scen} = Val((scen..., hvi_scen...))
+    scenario_comb = combine_scenarios(scenario, hvi_scenario)
+    # when suffle=true then already loss at epochs_best fluctuates, start with unshuffled
+    prob_res = create_problem(; scenario = scenario_comb, shuffle = false)
+    prob_res = create_problem(; scenario = scenario_comb, shuffle = true)
+    prob = prob_res.prob
+    pt = get_hybridproblem_par_templates(prob)
+    n_θM = length(pt.θM)
+    solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
+    rng = StableRNG(111)
+    res = res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
+        epochs =  600, patience =  20,
+        p_old = 0.6,
+        record_batches_best = true, record_epochs_best = true,
+        );
+    #plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); ; vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
+    #plt = scatterplot(first.(res.loss_test_hist[(res.epoch_best-10):end]), last.(res.loss_test_hist[(res.epoch_best-10):end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
+    loss_epochs = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.epochs_best]    
+    scatterplot(vcat(first.(loss_epochs), res.epoch_best), vcat(last.(loss_epochs), res.loss_test_best))    
+    # test loss fluctuating across
+    loss_batches = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]    
+    loss_batches2 = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]    
+    @assert loss_batches == loss_batches2   # deterministic prediction
+    scatterplot(first.(loss_batches), last.(loss_batches))    
+    #
+    # inspect which quantity in ϕ is fluctuating most in relating to its uncertainty
+    #     irst determine uncertainty using NegElboFixϕgμI
+    solver_elbo1 =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
+    ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θM), :]
+    @view(ζms_fix[(n_θM + 1):end,:]) .= eltype(ζms_fix)(NaN)
+    n_batch = get_hybridproblem_n_batchmax(prob; scenario)
+    res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
+        ϕ0c = res_point.ϕc, 
+        epochs = 1_000, 
+        patience = 200,);
+    rngp = StableRNG(112)
+    sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsM,))
+    sts_pop.ζsP[:,:std]
+    sts_ind.ζsM[:,:std,:]
+    #   next compute std across batch predictions and its proportion of estimated uncerainty
+    #       at the test dataset
+    ϕcb = first(last.(res.batches_best))
+    ζsIb = stack(map(last.(res.batches_best)) do ϕcb
+        tmp1 = HVI.predict_point_ML(prob, ϕcb, prob_res.test_data)[1:length(pt.θM), :]
+    end)
+    ζsIb_std = std(ζsIb; dims=3)[:,:,1]
+    rel_stdI_batch = ζsIb_std ./ sts_ind.ζsM[:,:std,:]
+
+    histogram(vec(rel_stdI_batch))
+    ζsPb = stack(map(last.(res.batches_best)) do ϕcb
+        pred_pop, pred_agg = HVI.predict_point(prob, ϕcb, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = ())
+        pred_pop.ζsP[:,1] # for point prediction only one column
+    end)
+    ζsPb_std = std(ζsPb; dims=2)[:,1]
+    rel_stdI_batch_median = median(rel_stdI_batch; dims=2)[:,1]
+    rel_stdP_batch = ζsPb_std ./ sts_pop.ζsP[:,:std]
+    # rel_stdP_batch is same magnitude as median rel_stdI_batch of about 3-4%
+    #   but ind parameter r1 has higher relative fluctuation of nearly 6%
+    #
+    # repeat later part of calibration with lower learning rate
+    solver_point2 = HybridSolverSite(; alg = OptimizationOptimisers.Adam(1e-4))
+    rng = StableRNG(111)
+    res = res_point2 = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
+    #res = res_point2 = solve(rng, prob, solver_point2, NegLogDensity(); scenario, 
+        ϕ0c = res_point.ϕc_old,
+        epochs =  1200, patience =  200,
+        record_batches_best = true, record_epochs_best = true,
+        );
+    #e_start = res.epoch_best-40; 
+    #e_start = 1
+    #plt = scatterplot(first.(res.loss_test_hist[e_start:end]), last.(res.loss_test_hist[e_start:end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
+    loss_epochs = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.epochs_best]    
+    scatterplot(vcat(first.(loss_epochs), res.epoch_best), vcat(last.(loss_epochs), res.loss_test_best))    
+    loss_batches = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]    
+    scatterplot(first.(loss_batches), last.(loss_batches))    
 end
 
 function interactive_after_sample() 
