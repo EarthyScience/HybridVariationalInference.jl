@@ -80,6 +80,8 @@ function neg_elbo_sites!(
     use_dc = h.helpers_indiv[1].ζsM isa PAT.DiffCache
     n_θM, n_MC = use_dc ? size(h.helpers_indiv[1].ζsM.du) : size(h.helpers_indiv[1].ζsM)
     @assert size(rnormPM.M[1]) == (n_θM, n_MC)
+    length(rnormPM.M) >= n_indiv_batch || error("stacktrace")
+    @assert length(rnormPM.M) >= n_indiv_batch
     ϕqPc = intϕqP(ϕqP) 
     ϕqIc = intϕqI(ϕqI)
     #
@@ -98,7 +100,6 @@ function neg_elbo_sites!(
     template = ϕqI # only important for gradient
     θsP = h.θsP
     keys_nljoint_args_indi_val = Val(keys(nljoint_args_inds))
-    n_indiv_batch = size(xM,2)
     # closure with θsP, n_indiv_batch, approx, transM
     function compute_nelboi_z_cl!(hi, rnormM, nljoint_args_indi_tup, ϕm) 
         #nljoint_args_indi = NamedTuple{keys_nljoint_args_indi}(nljoint_args_indi_tup)
@@ -114,7 +115,7 @@ function neg_elbo_sites!(
     # index-based rather than zip: zipping many per-individual iterators made the
     # iteration state heap-allocated
     nljoint_its = map(eachlastdim, Tuple(nljoint_args_inds))
-    elbo_z = mapreduce(+, 1:size(ϕms_buf,2)) do i
+    elbo_z = mapreduce(+, 1:n_indiv_batch) do i
         compute_nelboi_z_cl!(h.helpers_indiv[i], rnormPM.M[i], map(it -> it[i], nljoint_its), ϕm_it[i])
     end
     # elbo_z = _mapreduce_nelboi_z(compute_nelboi_z_cl!, h.helpers_indiv, rnormPM.M, nljoint_args_inds, ϕms_buf)

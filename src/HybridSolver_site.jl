@@ -451,7 +451,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     else
         h0
     end
-    n_batchmax = size(indiv_args1.xM,2)
+    n_batchmax = dataloader.batchsize #size(indiv_args1.xM,2)
     #
     ϕ = map(CA.getdata, ϕc)
     h1 = h0p.helpers_indiv[1]
@@ -535,7 +535,7 @@ posterior components.
 
 Population level components (default `keys_predict_pop = (:θsP,)`) are among
 - `:θsP`: parameters at original untransformed scale
-- `:ζsM`: parameters at transformed MVN scale
+- `:ζsP`: parameters at transformed MVN scale
 They are matrices (n_θP x n_stat).
 
 Population level components (default `keys_predict_indiv = (:θsM, :y)`) are among
@@ -578,7 +578,8 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
     indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
     n_obs = size(indiv_args1.y_o, 1)
-    n_batchmax = get_hybridproblem_n_batchmax(prob; scenario)
+    # new dataloader maybe provided
+    n_batchmax = dataloader.batchsize #get_hybridproblem_n_batchmax(prob; scenario)
     n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
     #
     par_templates = get_hybridproblem_par_templates(prob; scenario)
