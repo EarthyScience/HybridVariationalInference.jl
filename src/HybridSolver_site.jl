@@ -125,8 +125,8 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     indiv_args1 = NamedTuple{keys_indiv}(first(train_loader))
     n_indiv_test = size(indiv_args_test.y_o,2)
     n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
-    n_indiv_batch_max = get_hybridproblem_n_batchmax(prob; scenario)
-    @assert n_indiv_batch_max >= size(indiv_args1.y_o,2) 
+    n_batchmax = train_loader.batchsize
+    @assert n_batchmax >= size(indiv_args1.y_o,2) 
     #
     # TODO: separate parameters from problem description - right now optimized
      g, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
@@ -164,7 +164,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
         h0_train = prepare_elbo_helpers(prob; scenario, ϕc, y_o = indiv_args_train.y_o, n_MC=NMC);
         rnormPM_train = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMC, n_indiv=n_indiv_train)
     end
-    rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMC, n_indiv=n_indiv_batch_max)
+    rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMC, n_indiv=n_batchmax)
     rnormPM_test = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMCT, n_indiv=n_indiv_test)
     #
     # priors = get_hybridproblem_priors(prob; scenario)
@@ -185,6 +185,11 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     #
     ϕ = map(CA.getdata, ϕc)
     opt_state = Optimisers.setup(solver.alg, ϕ);  # initialise this optimiser's momentum etc.
+    # learning rate of alg for ϕg, scaled by n_batchmax/n_indiv_train for the other population components
+    η_pop = solver.alg.eta * n_batchmax/n_indiv_train
+    foreach(filter(!=(:ϕg), keys(ϕ))) do k
+        Optimisers.adjust!(opt_state[k], η_pop)
+    end
     n_skips = 0
     # epoch = 1
     gradh = (;)

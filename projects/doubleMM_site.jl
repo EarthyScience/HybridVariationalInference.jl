@@ -1232,7 +1232,7 @@ function inspect_parcost_fluct()
     prob = prob_res.prob
     pt = get_hybridproblem_par_templates(prob)
     n_θI = length(pt.θI)
-    solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
+    solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.01))
     rng = StableRNG(111)
     res = res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
         epochs =  600, patience =  20,
@@ -1242,7 +1242,7 @@ function inspect_parcost_fluct()
     #plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); ; vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
     #plt = scatterplot(first.(res.loss_test_hist[(res.epoch_best-10):end]), last.(res.loss_test_hist[(res.epoch_best-10):end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
     loss_epochs = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.epochs_best]    
-    scatterplot(vcat(first.(loss_epochs), res.epoch_best), vcat(last.(loss_epochs), res.loss_test_best))    
+    #scatterplot(vcat(first.(loss_epochs), res.epoch_best), vcat(last.(loss_epochs), res.loss_test_best))    
     # test loss fluctuating across
     loss_batches = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]    
     loss_batches2 = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]    
@@ -1251,14 +1251,16 @@ function inspect_parcost_fluct()
     #
     # inspect which quantity in ϕ is fluctuating most in relating to its uncertainty
     #     irst determine uncertainty using NegElboFixϕgμI
-    solver_elbo1 =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
+    solver_elbo1 =  HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.01))
     ζms_fix = HVI.predict_point_ML(prob, res_point.ϕc_old; scenario)[1:length(pt.θI), :]
     @view(ζms_fix[(n_θI + 1):end,:]) .= eltype(ζms_fix)(NaN)
     n_batch = get_hybridproblem_n_batchmax(prob; scenario)
-    res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
+    rng = StableRNG(111)
+    res = res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
         ϕ0c = res_point.ϕc, 
         epochs = 1_000, 
-        patience = 200,);
+        patience = 50,);
+    plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); ; vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
     rngp = StableRNG(112)
     sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsI,))
     sts_pop.ζsP[:,:std]
@@ -1272,7 +1274,7 @@ function inspect_parcost_fluct()
     ζsIb_std = std(ζsIb; dims=3)[:,:,1]
     rel_stdI_batch = ζsIb_std ./ sts_ind.ζsI[:,:std,:]
 
-    histogram(vec(rel_stdI_batch))
+    UnicodePlots.histogram(vec(rel_stdI_batch))
     ζsPb = stack(map(last.(res.batches_best)) do ϕcb
         pred_pop, pred_agg = HVI.predict_point(prob, ϕcb, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = ())
         pred_pop.ζsP[:,1] # for point prediction only one column
@@ -1280,6 +1282,7 @@ function inspect_parcost_fluct()
     ζsPb_std = std(ζsPb; dims=2)[:,1]
     rel_stdI_batch_median = median(rel_stdI_batch; dims=2)[:,1]
     rel_stdP_batch = ζsPb_std ./ sts_pop.ζsP[:,:std]
+    # with decreased learning rate for global parameters, K2 reduces to 0.5%
     # rel_stdP_batch is same magnitude as median rel_stdI_batch of about 3-4%
     #   but ind parameter r1 has higher relative fluctuation of nearly 6%
     #
