@@ -1235,7 +1235,7 @@ function inspect_parcost_fluct()
     solver_point = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.01))
     rng = StableRNG(111)
     res = res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
-        epochs =  600, patience =  20,
+        epochs =  600, patience =  80,
         p_old = 0.6,
         record_batches_best = true, record_epochs_best = true,
         );
@@ -1259,7 +1259,9 @@ function inspect_parcost_fluct()
     res = res_elbo1 = solve(rng, prob, solver_elbo1, NegElboFixϕgμI(ζms_fix; λ = n_batch); 
         ϕ0c = res_point.ϕc, 
         epochs = 1_000, 
-        patience = 50,);
+        patience = 50,
+        record_batches_best = true, record_epochs_best = true,
+        );
     plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); ; vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
     rngp = StableRNG(112)
     sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsI,))
@@ -1285,23 +1287,6 @@ function inspect_parcost_fluct()
     # with decreased learning rate for global parameters, K2 reduces to 0.5%
     # rel_stdP_batch is same magnitude as median rel_stdI_batch of about 3-4%
     #   but ind parameter r1 has higher relative fluctuation of nearly 6%
-    #
-    # repeat later part of calibration with lower learning rate
-    solver_point2 = HybridSolverSite(; alg = OptimizationOptimisers.Adam(1e-4))
-    rng = StableRNG(111)
-    res = res_point2 = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
-    #res = res_point2 = solve(rng, prob, solver_point2, NegLogDensity(); scenario, 
-        ϕ0c = res_point.ϕc_old,
-        epochs =  1200, patience =  200,
-        record_batches_best = true, record_epochs_best = true,
-        );
-    #e_start = res.epoch_best-40; 
-    #e_start = 1
-    #plt = scatterplot(first.(res.loss_test_hist[e_start:end]), last.(res.loss_test_hist[e_start:end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
-    loss_epochs = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.epochs_best]    
-    scatterplot(vcat(first.(loss_epochs), res.epoch_best), vcat(last.(loss_epochs), res.loss_test_best))    
-    loss_batches = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]    
-    scatterplot(first.(loss_batches), last.(loss_batches))    
 end
 
 function interactive_after_sample() 
