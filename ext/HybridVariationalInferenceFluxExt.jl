@@ -17,9 +17,15 @@ end
 const FluxApplicatorU{RT} = Union{FluxApplicator{RT},PartricFluxApplicator{RT}} where RT
 
 
-function HVI.construct_ChainsApplicator(rng::AbstractRNG, m::Chain, float_type::DataType)
+function HVI.construct_ChainsApplicator(rng::AbstractRNG, m::Chain, float_type::DataType;
+    is_zero_last_layer = true)
     # TODO: care fore rng and float_type
     ϕ, rebuild = Flux.destructure(m)
+    if is_zero_last_layer
+        # parameters of the last layer are at the end of the destructured vector
+        n_last = length(first(Flux.destructure(m[end])))
+        ϕ[(end - n_last + 1):end] .= zero(eltype(ϕ))
+    end
     FluxApplicator(rebuild), ϕ
 end
 

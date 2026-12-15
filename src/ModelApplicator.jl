@@ -47,7 +47,13 @@ end
 
 
 """
-    construct_ChainsApplicator([rng::AbstractRNG,] chain, float_type)
+    construct_ChainsApplicator([rng::AbstractRNG,] chain, float_type;
+        is_zero_last_layer = true)
+
+If `is_zero_last_layer = true` (default), the parameters (weights and bias)
+of the last layer are initialized to zero, so that a logistic output layer
+initially yields 0.5, i.e. scaled outputs start at the center of their
+prescribed ranges.
 """
 function construct_ChainsApplicator end
 

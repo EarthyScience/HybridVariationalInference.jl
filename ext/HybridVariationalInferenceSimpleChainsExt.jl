@@ -10,8 +10,17 @@ struct SimpleChainsApplicator{MT} <: AbstractModelApplicator
     m::MT
 end
 
-function HVI.construct_ChainsApplicator(rng::AbstractRNG, m::SimpleChain, FloatType=Float32) 
+function HVI.construct_ChainsApplicator(rng::AbstractRNG, m::SimpleChain, FloatType=Float32;
+    is_zero_last_layer = true)
     ϕ = SimpleChains.init_params(m, FloatType; rng);
+    if is_zero_last_layer
+        # parameters of the last layer are at the end of the parameter vector
+        # params of a layer are nothing, an array, or a tuple of arrays
+        ps_last = last(SimpleChains.params(m, ϕ))
+        n_last = isnothing(ps_last) ? 0 :
+            ps_last isa Tuple ? sum(length, ps_last) : length(ps_last)
+        ϕ[(end - n_last + 1):end] .= zero(FloatType)
+    end
     SimpleChainsApplicator(m), ϕ
 end
 

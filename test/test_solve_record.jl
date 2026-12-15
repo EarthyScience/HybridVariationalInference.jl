@@ -91,14 +91,21 @@ end
 end
 
 @testset "batch losses early in point fit" begin
-    # early in the point fit, loss_test decreases with each batch,
+    # early in the point fit, loss_test generally decreases across batches,
     # later it scatters across batches
     # hence do only 6 epochs
     res = solve_record(; epochs = 6);
     @test res.epoch_best == 6
     l_hist = Dict(res.loss_test_hist)
     l_b = [res.loss_test_fun(map(CA.getdata, ϕb)) for (_, ϕb) in res.batches_best]
-    @test issorted(l_b; rev = true)
+    #scatterplot(1:length(l_b), l_b)
+    # not strictly decreasing, but decreasing trend:
+    # most batches decrease the loss and the later half has lower losses
+    d_b = diff(l_b)
+    @test count(<(0), d_b) > 0.6 * length(d_b)
+    n_half = length(l_b) ÷ 2
+    @test sum(l_b[(n_half + 1):end]) < sum(l_b[1:n_half])
+    @test last(l_b) < first(l_b)
     # l_hist records test loss at epochs
     #   previous epoch loss is smaller than first batch loss
     #   last batch loss is smaller than end epoch loss

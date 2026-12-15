@@ -21,9 +21,14 @@ end
 
 Functors.@functor LuxApplicator ()  # prevent warning for putting stateful_layers to GPU
 
-function HVI.construct_ChainsApplicator(rng::AbstractRNG, m::Chain, float_type=Float32; device = gpu_device()) 
+function HVI.construct_ChainsApplicator(rng::AbstractRNG, m::Chain, float_type=Float32;
+    device = gpu_device(), is_zero_last_layer = true)
     ps, st = Lux.setup(rng, m)
-    ps_ca = float_type.(CA.ComponentArray(ps)) 
+    ps_ca = float_type.(CA.ComponentArray(ps))
+    k_last = last(keys(ps))
+    if is_zero_last_layer && !isempty(ps[k_last])
+        ps_ca[k_last] .= zero(float_type)
+    end
     st = st |> device
     stateful_layer_train = StatefulLuxLayer{true}(m, nothing, st)
     stateful_layer_test = Lux.testmode(stateful_layer_train)
