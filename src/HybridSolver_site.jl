@@ -37,8 +37,11 @@ After each epoch, the loss of the test sites is evaluated with
 so that changes in `loss_test` are due to changes in `ϕ` rather than to
 Monte-Carlo noise.
 Among the windows of `n_loss_smooth` consecutive epochs, the one with
-the lowest moving mean of test losses is selected, and the parameters at the
-start of this smoothing window are kept as `ϕ_best`.
+the lowest trimmed moving mean of test losses is selected, i.e. the mean after
+dropping the `floor(Int, p_loss_trim * n_loss_smooth)` highest and lowest losses
+of the window.
+The parameters at the earliest epoch of this smoothing window, whose `loss_test`
+is not above the trimmed mean, are kept as `ϕ_best`.
 With `loss_mode = NegLogDensity()`, a single sample is used, i.e. a point fit.
 
 # Keyword arguments
@@ -49,15 +52,19 @@ With `loss_mode = NegLogDensity()`, a single sample is used, i.e. a point fit.
 - `show_train_loss`: set to `Val(true)` to also print the loss of all training sites
 - `patience`: stop after this number of epochs without improvement,
   `nothing` to train for all `epochs`
-- `min_delta`: minimum decrease of the moving mean of `loss_test` to count as improvement
+- `min_delta`: minimum decrease of the trimmed moving mean of `loss_test` to count as improvement
 - `restore_best = true`: return `ϕ_best` instead of the parameters after the last epoch
 - `n_loss_smooth`: number of recent epochs whose `loss_test` enters the moving mean
+- `p_loss_trim=0.1`: proportion of highest and of lowest `loss_test` in the window
+  dropped from the moving mean, rounded down to a number of epochs, i.e. no trimming
+  for `n_loss_smooth < 1/p_loss_trim`
 - `p_old=0.8`: keep a parameter state at roughly `p_old * epoch_best` for restarting
-- `record_batches_best=false`: return parameters after batches of `epoch_best_end`,
+- `record_batches_best=false`: return parameters after batches of the last epoch
+  of the smoothing window,
   see `batches_best` below
 - `record_epochs_best=false`: return parameters at the end of `n_epochs_record`
-  instead of only 1 epoch before `epoch_best`, see `epochs_best` below
-- `n_epochs_record=16`: number of epochs before `epoch_best` to record
+  epochs before the smoothing window in addition to the window, see `epochs_best` below
+- `n_epochs_record=16`: number of epochs before the smoothing window to record
 
 # Value
 A NamedTuple with components
@@ -68,27 +75,28 @@ A NamedTuple with components
   otherwise the parameters after the last epoch.
 - `h0`, `h0_test`: preallocated helpers for computing the loss of
   a training batch and of the test sites respectively.
-- `loss_test_best`: lowest moving mean of `loss_test`, `Inf` if fewer than
+- `loss_test_best`: lowest trimmed moving mean of `loss_test`, `Inf` if fewer than
   `n_loss_smooth` evaluations were done.
-- `epoch_best`: epoch at the start of the smoothing window of `loss_test_best`,
+- `epoch_best`: earliest epoch in the smoothing window of `loss_test_best`
+  whose `loss_test` is not above `loss_test_best`,
   i.e. after which `ϕ_best` was recorded, 0 if none.
-- `epoch_best_end`: epoch at the end of the smoothing window of `loss_test_best`,
-  i.e. at which the improvement was detected, 0 if none.
-  Equals `epoch_best` for `n_loss_smooth = 1`.
+  The window ends at epoch `first(epochs_best[end])`, at which the improvement 
+  was detected.
 - `loss_test_hist`: Vector of tuples `(epoch, loss_test)` of all evaluations,
   starting with the initial parameters at epoch 0.
 - `ϕc_old`, `epoch_old`: parameters at an earlier epoch in about
   `[p_old^2, p_old] * epoch_best`, e.g. for restarting from a less overfitted state.
 - `batches_best`: Vector of tuples `(i_batch, ϕc)` of parameters after
-  updating with batch `i_batch` in epoch `epoch_best_end`,
-  or `nothing` if not `record_batches_best` or no improvement was recorded.
+  updating with batch `i_batch` in the last epoch of the smoothing window,
+  i.e. epoch `first(epochs_best[end])`,
+  or `nothing` if no improvement was recorded.
   States before the first and after the last batch are omitted, because they are
-  the entries of `epochs_best` at epochs `epoch_best_end - 1` and `epoch_best_end`.
+  the entries `epochs_best[end - 1]` and `epochs_best[end]`
+  (the former only with `record_epochs_best` or `n_loss_smooth > 1`).
   At most 32 batches are recorded, see [`get_batch_indices_record`](@ref).
 - `epochs_best`: Vector of tuples `(epoch, ϕc)` of parameters at the end of
-  the epochs from `epoch_best - n_epochs_record` to `epoch_best_end`, i.e. the
-  `n_epochs_record` epochs before `epoch_best` and the epochs of the smoothing window,
-  where epoch 0 denotes the initial parameters and `n_epochs_record = 1` if not
+  the `n_epochs_record` epochs before the smoothing window and the epochs of the window,
+  where epoch 0 denotes the initial parameters and `n_epochs_record = 0` if not
   `record_epochs_best`, or `nothing` if no improvement was recorded.
 - `loss_test_fun`: function `ϕ -> loss_test` that computes the test loss as
   in `loss_test_hist`, with the same random numbers.
@@ -112,11 +120,12 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     patience = nothing, # number of epochs without improvement before stopping
     min_delta = 0.0, # minimum decrease of loss_test to count as improvement
     restore_best = true, # return parameters of best loss_test instead of last
-    n_loss_smooth = loss_mode isa NegLogDensity ? 1 : 10, # number of recent epochs whose loss_test is averaged for early stopping
+    n_loss_smooth = 10, # number of recent epochs whose loss_test is averaged for early stopping
+    p_loss_trim = 0.1, # proportion of highest and of lowest loss_test dropped from the moving mean
     p_old = 0.9, # keep a parameter state at roughly p_old * epoch_best for restarting
     record_batches_best = false, # return parameters after each batch of epoch_best
-    record_epochs_best = false, # return n_epochs_record instead of 1 epoch before epoch_best in epochs_best
-    n_epochs_record = 16, # number of epochs before epoch_best to record
+    record_epochs_best = false, # return n_epochs_record epochs before the smoothing window in epochs_best
+    n_epochs_record = 16, # number of epochs before the smoothing window to record
 ) where {NMC_ELBO, NMCT_ELBO, TRAIN}
     NMC = loss_mode isa NegLogDensity ? 1 : NMC_ELBO
     NMCT = loss_mode isa NegLogDensity ? 1 : NMCT_ELBO
@@ -222,14 +231,18 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     # taken when the moving mean improves. It covers the n_loss_smooth epochs of the
     # smoothing window and n_epochs_rec epochs before, so that ϕ_best is 
     # ϕ_epochs_best[islot_epoch(epoch_best)]
-    n_epochs_rec = record_epochs_best ? n_epochs_record : 1
+    n_epochs_rec = record_epochs_best ? n_epochs_record : 0
     n_ring = n_epochs_rec + n_loss_smooth
     islot_epoch(e) = mod1(e + 1, n_ring)
     ϕ_epochs = [map(copy, ϕ) for _ in 1:n_ring]
     ϕ_epochs_best = [map(copy, ϕ) for _ in 1:n_ring]
-    # best moving mean of loss_test of the last n_loss_smooth epochs
+    @assert 0 <= p_loss_trim < 0.5 "p_loss_trim must leave losses for the moving mean"
+    # number of highest and of lowest losses dropped from the moving mean
+    n_loss_trim = floor(Int, p_loss_trim * n_loss_smooth)
+    # best trimmed moving mean of loss_test of the last n_loss_smooth epochs
     loss_test_best = oftype(loss_test0, Inf)
-    # epoch_best points to the start of the smoothing window, epoch_best_end at window's end
+    losses_window = Vector{typeof(loss_test0)}(undef, n_loss_smooth) # sorted for trimming
+    # epoch_best points into the smoothing window, epoch_best_end at window's end
     epoch_best, epoch_best_end = 0, 0
     n_bad = 0
     loss_test_hist = [(0, loss_test0)]
@@ -269,10 +282,18 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
         push!(loss_test_hist, (epoch, loss_test))
         # only count changes in the moving mean, because loss_test scatters
         if epoch >= n_loss_smooth
-            loss_test_mean = mean(last(x) for x in @view loss_test_hist[end-n_loss_smooth+1:end])
+            hist_window = @view loss_test_hist[end-n_loss_smooth+1:end]
+            # for trimmed mean, sort and view subset
+            #    copy from hist_window (view loss_test_hist) to losses_window 
+            sort!(map!(last, losses_window, hist_window))
+            loss_test_mean = mean(@view losses_window[(1 + n_loss_trim):(end - n_loss_trim)])
             if loss_test_mean < loss_test_best - min_delta
                 loss_test_best, n_bad = loss_test_mean, 0
-                epoch_best, epoch_best_end = epoch - n_loss_smooth + 1, epoch
+                # earliest epoch in the window with loss not above the trimmed mean,
+                # the minimum in case of rounding errors in the mean
+                i_best = something(findfirst(x -> last(x) <= loss_test_mean, hist_window),
+                    last(findmin(last, hist_window)))
+                epoch_best, epoch_best_end = first(hist_window[i_best]), epoch
                 # ring holds epochs up to the current epoch, including ϕ_best
                 foreach((ϕd, ϕs) -> foreach(copyto!, ϕd, ϕs), ϕ_epochs_best, ϕ_epochs)
                 if record_batches_best
@@ -300,7 +321,6 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
                 @show loss_train
             end
         end
-        @show epoch, epoch_best, epoch_best_end
         if !isnothing(patience) && n_bad >= patience
             @info "Early stopping at epoch $epoch: best mean loss_test=$loss_test_best at epoch $epoch_best"
             break
@@ -316,9 +336,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     epochs_best = epoch_best > 0 ?
         [(e, attach_axes(ϕ_epochs_best[islot_epoch(e)], ϕc))
          for e in max(0, epoch_best_end - n_ring + 1):epoch_best_end] : nothing
-    @show epoch_best, epoch_best_end
-
-    (;ϕc = attach_axes(ϕ_ret, ϕc), h0, h0_test, loss_test_best, epoch_best, epoch_best_end,
+    (;ϕc = attach_axes(ϕ_ret, ϕc), h0, h0_test, loss_test_best, epoch_best, 
         loss_test_hist,
         ϕc_old = attach_axes(ϕ_old1, ϕc), epoch_old = epoch_old1,
         batches_best, epochs_best, loss_test_fun)

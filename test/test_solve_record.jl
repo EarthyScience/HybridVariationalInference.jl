@@ -27,21 +27,23 @@ solver = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.001))
 n_batches = length(get_hybridproblem_train_dataloader(prob; scenario))
 n_epochs = 30
 
-function solve_record(; kwargs...)
+# without smoothing, unless n_loss_smooth is given
+function solve_record(; n_loss_smooth = 1, kwargs...)
     solve(StableRNG(111), prob, solver, NegLogDensity(); scenario, epochs = n_epochs,
         epochs_callback = 100, record_batches_best = true, record_epochs_best = true,
-        kwargs...)
+        n_loss_smooth, kwargs...)
 end
 
-function test_record(res)
-    eb, ebe = res.epoch_best, res.epoch_best_end
+function test_record(res; n_loss_smooth = 1)
+    eb = res.epoch_best
+    ebe = first(res.epochs_best[end])
     l_hist = Dict(res.loss_test_hist)
     ϕc_epochs = Dict(res.epochs_best)
     # ϕc corresponds to test history loss of epoch epoch_best
     @test res.loss_test_fun(map(CA.getdata, res.ϕc)) ≈ l_hist[eb]
-    @testset "epochs before epoch_best up to epoch_best_end" begin
-        # recorded epochs are those 16 before eb and the smoothing window up to ebe
-        @test first.(res.epochs_best) == max(0, eb - 16):ebe
+    @testset "epochs before smoothing window up to epoch_best_end" begin
+        # recorded epochs are those 16 before the smoothing window and the window up to ebe
+        @test first.(res.epochs_best) == max(0, ebe - n_loss_smooth - 16 + 1):ebe
         @test all(map(==, ϕc_epochs[eb], res.ϕc))
         # compute test losses by closure
         l_ep = [res.loss_test_fun(map(CA.getdata, ϕe)) for (_, ϕe) in res.epochs_best]
@@ -72,17 +74,20 @@ end
     test_record(res)
 end
 
-@testset "record with smoothing window" begin
-    n_loss_smooth = 3
-    res = solve_record(; n_loss_smooth, min_delta = 60.0);
-    eb, ebe = res.epoch_best, res.epoch_best_end
-    # ϕ_best is at the start of the window of n_loss_smooth epochs ending at ebe
-    @test 16 < eb == ebe - n_loss_smooth + 1 && ebe <= n_epochs
+@testset "record with trimmed smoothing window" begin
+    n_loss_smooth = 5
+    res = solve_record(; n_loss_smooth, p_loss_trim = 0.2, min_delta = 60.0); # trim 1
+    eb = res.epoch_best
+    ebe = first(res.epochs_best[end])
+    @test n_loss_smooth <= ebe <= n_epochs
     # loss_test_hist starts with epoch 0
-    window = res.loss_test_hist[(eb:ebe) .+ 1]
-    @test first.(window) == eb:ebe
-    @test res.loss_test_best ≈ sum(last, window) / n_loss_smooth
-    test_record(res)
+    window = res.loss_test_hist[((ebe - n_loss_smooth + 1):ebe) .+ 1]
+    # mean after dropping the highest and the lowest loss of the window
+    @test res.loss_test_best ≈ sum(sort(last.(window))[2:(end - 1)]) / (n_loss_smooth - 2)
+    # ϕ_best is at the earliest epoch of the window with loss not above the trimmed mean
+    i_best = findfirst(x -> last(x) <= res.loss_test_best, window)
+    @test eb == first(window[i_best])
+    test_record(res; n_loss_smooth)
 end
 
 @testset "batch losses early in point fit" begin
@@ -101,9 +106,14 @@ end
 end
 
 @testset "recording off" begin
-    res = solve(StableRNG(111), prob, solver, NegLogDensity(); scenario, epochs = 2,
-        epochs_callback = 100)
+    # default n_loss_smooth = 10, enough epochs to fill the smoothing window
+    n_loss_smooth = 10 # default
+    res = solve(StableRNG(111), prob, solver, NegLogDensity(); scenario, epochs = 12,
+        epochs_callback = 100, n_loss_smooth)
     @test isnothing(res.batches_best)
-    # one epoch before epoch_best and the smoothing window
-    @test first.(res.epochs_best) == (res.epoch_best - 1):res.epoch_best_end
+    # only the smoothing window, which contains epoch_best
+    ebe = first(res.epochs_best[end])
+    @test first.(res.epochs_best) == (ebe - n_loss_smooth + 1):ebe
+    # which one is the best has some randomness: with first testloss <= trimmed mean
+    @test res.epoch_best in first.(res.epochs_best)
 end
