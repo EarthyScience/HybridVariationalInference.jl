@@ -52,7 +52,13 @@ With `loss_mode = NegLogDensity()`, a single sample is used, i.e. a point fit.
 - `show_train_loss`: set to `Val(true)` to also print the loss of all training sites
 - `patience`: stop after this number of epochs without improvement,
   `nothing` to train for all `epochs`
-- `min_delta`: minimum decrease of the trimmed moving mean of `loss_test` to count as improvement
+- `min_dloss`: minimum decrease of the trimmed moving mean of `loss_test` to count as
+  improvement, see also `min_dloss_se`
+- `min_dloss_se=0.9`: minimum decrease of the trimmed moving mean of `loss_test`
+  to count as improvement, in units of its standard error, i.e. the trimmed standard
+  deviation of `loss_test` in the window divided by the square root of the number of
+  losses kept. The larger of this and `min_dloss` is required.
+  Only `min_dloss` applies if fewer than 2 losses are kept, e.g. for `n_loss_smooth = 1`.
 - `restore_best = true`: return `ϕ_best` instead of the parameters after the last epoch
 - `n_loss_smooth`: number of recent epochs whose `loss_test` enters the moving mean
 - `p_loss_trim=0.1`: proportion of highest and of lowest `loss_test` in the window
@@ -118,7 +124,8 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     epochs_callback = max(1, floor(Int, epochs/10)),
     show_train_loss::Val{TRAIN} = Val(false),
     patience = nothing, # number of epochs without improvement before stopping
-    min_delta = 0.0, # minimum decrease of loss_test to count as improvement
+    min_dloss = 0.0, # minimum decrease of loss_test to count as improvement
+    min_dloss_se = 0.9, # minimum decrease of loss_test in units of standard error of the trimmed mean
     restore_best = true, # return parameters of best loss_test instead of last
     n_loss_smooth = 10, # number of recent epochs whose loss_test is averaged for early stopping
     p_loss_trim = 0.1, # proportion of highest and of lowest loss_test dropped from the moving mean
@@ -239,6 +246,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     @assert 0 <= p_loss_trim < 0.5 "p_loss_trim must leave losses for the moving mean"
     # number of highest and of lowest losses dropped from the moving mean
     n_loss_trim = floor(Int, p_loss_trim * n_loss_smooth)
+    n_loss_kept = n_loss_smooth - 2 * n_loss_trim
     # best trimmed moving mean of loss_test of the last n_loss_smooth epochs
     loss_test_best = oftype(loss_test0, Inf)
     losses_window = Vector{typeof(loss_test0)}(undef, n_loss_smooth) # sorted for trimming
@@ -286,8 +294,12 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
             # for trimmed mean, sort and view subset
             #    copy from hist_window (view loss_test_hist) to losses_window 
             sort!(map!(last, losses_window, hist_window))
-            loss_test_mean = mean(@view losses_window[(1 + n_loss_trim):(end - n_loss_trim)])
-            if loss_test_mean < loss_test_best - min_delta
+            losses_kept = @view losses_window[(1 + n_loss_trim):(end - n_loss_trim)]
+            loss_test_mean = mean(losses_kept)
+            # required decrease: absolute min_dloss or min_dloss_se standard errors
+            dloss_min = n_loss_kept < 2 ? min_dloss : max(min_dloss,
+                min_dloss_se * std(losses_kept; mean = loss_test_mean) / sqrt(n_loss_kept))
+            if loss_test_mean < loss_test_best - dloss_min
                 loss_test_best, n_bad = loss_test_mean, 0
                 # earliest epoch in the window with loss not above the trimmed mean,
                 # the minimum in case of rounding errors in the mean

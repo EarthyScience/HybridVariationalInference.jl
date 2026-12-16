@@ -68,7 +68,7 @@ end
 end
 
 @testset "record with epochs after epoch_best" begin
-    res = solve_record(; min_delta = 60.0);
+    res = solve_record(; min_dloss = 60.0);
     #scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end]))
     @test 16 < res.epoch_best < n_epochs
     test_record(res)
@@ -76,7 +76,7 @@ end
 
 @testset "record with trimmed smoothing window" begin
     n_loss_smooth = 5
-    res = solve_record(; n_loss_smooth, p_loss_trim = 0.2, min_delta = 60.0); # trim 1
+    res = solve_record(; n_loss_smooth, p_loss_trim = 0.2, min_dloss = 60.0); # trim 1
     eb = res.epoch_best
     ebe = first(res.epochs_best[end])
     @test n_loss_smooth <= ebe <= n_epochs
