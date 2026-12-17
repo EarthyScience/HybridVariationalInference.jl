@@ -1239,9 +1239,12 @@ function inspect_parcost_fluct()
         p_old = 0.6,
         record_batches_best = true,
         );
-    #plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
-    #plt = scatterplot(first.(res.loss_test_hist[(res.epoch_best-10):end]), last.(res.loss_test_hist[(res.epoch_best-10):end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
-    loss_epochs = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.epochs_best]    
+    #res.epochs_halving
+    #plt = scatterplot(first.(res.loss_test_hist[3:end]), last.(res.loss_test_hist[3:end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old)
+    #vline!(plt, res.epochs_halving); plt    
+    #plt = scatterplot(first.(res.loss_test_hist[(res.epoch_best-10):end]), last.(res.loss_test_hist[(res.epoch_best-10):end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); 
+
+    # loss_epochs = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.epochs_best]    
     #scatterplot(vcat(first.(loss_epochs), res.epoch_best), vcat(last.(loss_epochs), res.loss_test_best))    
     #plt = scatterplot(first.(loss_epochs), last.(loss_epochs)); vline!(plt, res.epoch_best); plt    
     # test loss fluctuating across
@@ -1262,9 +1265,10 @@ function inspect_parcost_fluct()
         epochs = 1_000, 
         patience = 50,
         record_batches_best = true, 
-        #record_epochs_best = true,
         );
-    plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); ; vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
+    res.epochs_halving
+    plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); ; vline!(plt, res.epoch_best); vline!(plt, res.epoch_old);
+    vline!(plt, res.epochs_halving); plt    
     rngp = StableRNG(112)
     sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsI,))
     sts_pop.ζsP[:,:std]
