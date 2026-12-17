@@ -91,6 +91,24 @@ end
     test_record(res; n_loss_smooth)
 end
 
+@testset "test evaluations every n_testepochs" begin
+    n_loss_smooth, n_testepochs = 3, 2
+    res = solve_record(; n_loss_smooth, n_testepochs)
+    # initial loss and evaluations after every n_testepochs epochs
+    @test first.(res.loss_test_hist) == 0:n_testepochs:n_epochs
+    # window of n_loss_smooth evaluations
+    ebe = first(res.epochs_best[end])
+    @test first.(res.epochs_best) == (ebe - (n_loss_smooth - 1) * n_testepochs):n_testepochs:ebe
+    @test res.epoch_best in first.(res.epochs_best)
+    # recorded parameters reproduce the evaluated test losses
+    l_hist = Dict(res.loss_test_hist)
+    @test res.loss_test_fun(map(CA.getdata, res.ϕc)) ≈ l_hist[res.epoch_best]
+    l_ep = [res.loss_test_fun(map(CA.getdata, ϕe)) for (_, ϕe) in res.epochs_best]
+    @test l_ep ≈ [l_hist[e] for (e, _) in res.epochs_best]
+    # batches are those of the epoch of the last evaluation in the window
+    @test !all(map(==, last(last(res.batches_best)), last(res.epochs_best[end])))
+end
+
 @testset "batch losses early in point fit" begin
     # early in the point fit, loss_test generally decreases across batches,
     # later it scatters across batches
