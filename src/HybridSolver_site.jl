@@ -68,9 +68,6 @@ With `loss_mode = NegLogDensity()`, a single sample is used, i.e. a point fit.
 - `record_batches_best=false`: return parameters after batches of the last epoch
   of the smoothing window,
   see `batches_best` below
-- `record_epochs_best=false`: return parameters at the end of `n_epochs_record`
-  epochs before the smoothing window in addition to the window, see `epochs_best` below
-- `n_epochs_record=16`: number of epochs before the smoothing window to record
 
 # Value
 A NamedTuple with components
@@ -98,12 +95,11 @@ A NamedTuple with components
   or `nothing` if no improvement was recorded.
   States before the first and after the last batch are omitted, because they are
   the entries `epochs_best[end - 1]` and `epochs_best[end]`
-  (the former only with `record_epochs_best` or `n_loss_smooth > 1`).
+  (the former only with `n_loss_smooth > 1`).
   At most 32 batches are recorded, see [`get_batch_indices_record`](@ref).
 - `epochs_best`: Vector of tuples `(epoch, ϕc)` of parameters at the end of
-  the `n_epochs_record` epochs before the smoothing window and the epochs of the window,
-  where epoch 0 denotes the initial parameters and `n_epochs_record = 0` if not
-  `record_epochs_best`, or `nothing` if no improvement was recorded.
+  the epochs of the smoothing window of `loss_test_best`,
+  or `nothing` if no improvement was recorded.
 - `loss_test_fun`: function `ϕ -> loss_test` that computes the test loss as
   in `loss_test_hist`, with the same random numbers.
   It expects plain arrays, i.e. call it as `loss_test_fun(map(CA.getdata, ϕc))`.
@@ -112,7 +108,7 @@ A NamedTuple with components
 # Example
 ```julia
 res = solve(rng, prob, solver; scenario, epochs = 1000, patience = 200,
-    record_batches_best = true, record_epochs_best = true)
+    record_batches_best = true)
 loss_batches = [(i, res.loss_test_fun(map(CA.getdata, ϕc))) for (i, ϕc) in res.batches_best]
 ```
 """
@@ -131,8 +127,6 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     p_loss_trim = 0.1, # proportion of highest and of lowest loss_test dropped from the moving mean
     p_old = 0.9, # keep a parameter state at roughly p_old * epoch_best for restarting
     record_batches_best = false, # return parameters after each batch of epoch_best
-    record_epochs_best = false, # return n_epochs_record epochs before the smoothing window in epochs_best
-    n_epochs_record = 16, # number of epochs before the smoothing window to record
 ) where {NMC_ELBO, NMCT_ELBO, TRAIN}
     NMC = loss_mode isa NegLogDensity ? 1 : NMC_ELBO
     NMCT = loss_mode isa NegLogDensity ? 1 : NMCT_ELBO
@@ -233,13 +227,11 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     islot_batch[i_batches_record] .= eachindex(i_batches_record)
     ϕ_batches = record_batches_best ? [map(copy, ϕ) for _ in i_batches_record] : nothing
     ϕ_batches_best = record_batches_best ? [map(copy, ϕ) for _ in i_batches_record] : nothing
-    # ring buffer of parameters at the end of the last n_ring epochs, epoch e in slot
-    # islot_epoch = mod1(e + 1, n_ring), with the initial state as epoch 0, and its copy ϕ_epochs_best
-    # taken when the moving mean improves. It covers the n_loss_smooth epochs of the
-    # smoothing window and n_epochs_rec epochs before, so that ϕ_best is 
-    # ϕ_epochs_best[islot_epoch(epoch_best)]
-    n_epochs_rec = record_epochs_best ? n_epochs_record : 0
-    n_ring = n_epochs_rec + n_loss_smooth
+    # ring buffer of parameters at the end of the n_ring = n_loss_smooth epochs of
+    # the smoothing window, epoch e in slot islot_epoch = mod1(e + 1, n_ring),
+    # and its copy ϕ_epochs_best taken when the moving mean improves,
+    # so that ϕ_best is ϕ_epochs_best[islot_epoch(epoch_best)]
+    n_ring = n_loss_smooth
     islot_epoch(e) = mod1(e + 1, n_ring)
     ϕ_epochs = [map(copy, ϕ) for _ in 1:n_ring]
     ϕ_epochs_best = [map(copy, ϕ) for _ in 1:n_ring]
@@ -344,10 +336,10 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     batches_best = (record_batches_best && epoch_best > 0) ?
         [(i, attach_axes(ϕb, ϕc)) for (i, ϕb) in zip(i_batches_record, ϕ_batches_best)] :
         nothing
-    # ring buffer in chronological order, omitting slots not yet written
+    # ring buffer in chronological order
     epochs_best = epoch_best > 0 ?
         [(e, attach_axes(ϕ_epochs_best[islot_epoch(e)], ϕc))
-         for e in max(0, epoch_best_end - n_ring + 1):epoch_best_end] : nothing
+         for e in (epoch_best_end - n_ring + 1):epoch_best_end] : nothing
     (;ϕc = attach_axes(ϕ_ret, ϕc), h0, h0_test, loss_test_best, epoch_best, 
         loss_test_hist,
         ϕc_old = attach_axes(ϕ_old1, ϕc), epoch_old = epoch_old1,

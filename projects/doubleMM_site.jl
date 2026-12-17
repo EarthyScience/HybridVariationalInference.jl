@@ -1237,7 +1237,7 @@ function inspect_parcost_fluct()
     res = res_point = solve(rng, prob, solver_point, NegLogDensity(); scenario, 
         epochs =  600, patience =  80,
         p_old = 0.6,
-        record_batches_best = true, record_epochs_best = true,
+        record_batches_best = true,
         );
     #plt = scatterplot(first.(res.loss_test_hist[5:end]), last.(res.loss_test_hist[5:end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt
     #plt = scatterplot(first.(res.loss_test_hist[(res.epoch_best-10):end]), last.(res.loss_test_hist[(res.epoch_best-10):end])); vline!(plt, res.epoch_best); vline!(plt, res.epoch_old); plt

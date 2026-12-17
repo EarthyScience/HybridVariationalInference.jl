@@ -30,7 +30,7 @@ n_epochs = 30
 # without smoothing, unless n_loss_smooth is given
 function solve_record(; n_loss_smooth = 1, kwargs...)
     solve(StableRNG(111), prob, solver, NegLogDensity(); scenario, epochs = n_epochs,
-        epochs_callback = 100, record_batches_best = true, record_epochs_best = true,
+        epochs_callback = 100, record_batches_best = true,
         n_loss_smooth, kwargs...)
 end
 
@@ -41,9 +41,9 @@ function test_record(res; n_loss_smooth = 1)
     ϕc_epochs = Dict(res.epochs_best)
     # ϕc corresponds to test history loss of epoch epoch_best
     @test res.loss_test_fun(map(CA.getdata, res.ϕc)) ≈ l_hist[eb]
-    @testset "epochs before smoothing window up to epoch_best_end" begin
-        # recorded epochs are those 16 before the smoothing window and the window up to ebe
-        @test first.(res.epochs_best) == max(0, ebe - n_loss_smooth - 16 + 1):ebe
+    @testset "epochs of smoothing window" begin
+        # recorded epochs are those of the smoothing window up to ebe
+        @test first.(res.epochs_best) == (ebe - n_loss_smooth + 1):ebe
         @test all(map(==, ϕc_epochs[eb], res.ϕc))
         # compute test losses by closure
         l_ep = [res.loss_test_fun(map(CA.getdata, ϕe)) for (_, ϕe) in res.epochs_best]
@@ -55,7 +55,8 @@ function test_record(res; n_loss_smooth = 1)
         @test first.(res.batches_best) == HVI.get_batch_indices_record(n_batches)
         ϕcs_batches = last.(res.batches_best)
         # excludes end of previous epoch and end of epoch_best_end
-        @test !all(map(==, first(ϕcs_batches), ϕc_epochs[ebe - 1]))
+        # end of previous epoch is only recorded if the window has more than one epoch
+        n_loss_smooth > 1 && @test !all(map(==, first(ϕcs_batches), ϕc_epochs[ebe - 1]))
         @test !all(map(==, last(ϕcs_batches), ϕc_epochs[ebe]))
         @test allunique(ϕcs_batches)
     end
