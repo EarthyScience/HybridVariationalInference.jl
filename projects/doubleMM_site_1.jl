@@ -567,16 +567,6 @@ import ForwardDiff
 f = get_PBModelApplicator(pbm_spec, zeros(0), Val(1), ForwardDiff.Chunk(12)) # single prediction
 # for Turing inversion cannot rely on loop across sites, use the older PBMPopulationApplicatorTr 
 θFix = pbm_spec.θFix
-f_sites_tr = PBMPopulationApplicatorTr(DoubleMM.f_doubleMM_sites, n_indiv; θP, θI, θFix, xPvec = all_data.xP[:,1])
-pred = HVI.apply_model(f_sites_tr, θP_true, θIs_true', all_data.xP)[1]
-# there is concurrent write to get_tmp(Fixm_dc) across threads
-#   but, all threads write the same value, so may use same pbm
-# pbm_channel = Channel{typeof(f)}(8)
-# put!(pbm_channel, f)
-# for i in 2:8
-#     f = get_PBModelApplicator(pbm_spec, zeros(0), Val(1), ForwardDiff.Chunk(12)) # single prediction
-#     put!(pbm_channel, f)
-# end
 
 n_threads = min(16, Threads.nthreads())
 function create_helper(;
@@ -612,7 +602,7 @@ end
 function sample_resid() 
     @info "sample_resid"
     include("scratch_include.jl")
-    model = f_resid(y_o; pbm = f, θP_true, θIs_true_train, xP, σ_o, prior_resP, prior_resMs, helpers_channel)
+    model = f_resid(y_o; pbm = f, θP_true, θIs_true_train, all_data.xP, all_data.datarow_valid, σ_o, prior_resP, prior_resMs, helpers_channel)
     #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, xP, σ_o)
     #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, xP, σ_o)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
@@ -642,7 +632,7 @@ end
 function sample_agg() # fast can be done interactive
     @info "sample_agg"
     include("scratch_include.jl")
-    model = f_resid_agg(y_o; pbm = f, θP_true, θIs_true_train, xP, σ_o, prior_resP, prior_resM, helpers_channel)
+    model = f_resid_agg(y_o; pbm = f, θP_true, θIs_true_train, all_data.xP, all_data.datarow_valid, σ_o, prior_resP, prior_resM, helpers_channel)
     #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, xP, σ_o)
     #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, xP, σ_o)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
@@ -676,9 +666,9 @@ end
 function sample_ζ_flatnormalprior()
     @info "sample_ζ_flatnormalprior"
     include("scratch_include.jl")
-    model = fsitesζ_flat(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζIs, helpers_channel)
-    #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, xP, σ_o)
-    #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, xP, σ_o)
+    model = fsitesζ_flat(y_o; pbm = f, all_data.xP, all_data.datarow_valid, all_data.datarow_valid, σ_o, prior_ζP, prior_ζIs, helpers_channel)
+    #model = f_resid(y_o; pbm_channel, θP_true, θIs_true_train, all_data.xP, all_data.datarow_valid, σ_o)
+    #model = f_resid(y_o; f_sites_tr, θP_true, θIs_true_train, all_data.xP, all_data.datarow_valid, σ_o)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         ζP = log.(rand(init_θP)),
         ζIs = log.(rand(init_θIs)),
@@ -705,7 +695,7 @@ end
 function sample_fsitesθ()
     @info "sample_fsitesθ"
     include("scratch_include.jl")
-    model = fsitesθ(all_data.y_o; pbm = f, all_data.xP, σ_o, prior_θP, prior_θIs, helpers_channel)
+    model = fsitesθ(all_data.y_o; pbm = f, all_data.xP, all_data.datarow_valid, σ_o, prior_θP, prior_θIs, helpers_channel)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         θP = rand(init_θP),
         θIs = (rand(init_θIs)),
@@ -726,7 +716,7 @@ function sample_fsitesθ()
     jldsave(fname_theta, false, IOStream; chn)
     @info "saved chn to $fname_theta"
 end
-sample_fsitesθ()
+#sample_fsitesθ()
 
 function sample_fsitesθ_cont(rng = StableRNG(0815))
     @info "sample_fsitesθ_cont"
@@ -741,7 +731,7 @@ function sample_fsitesθ_cont(rng = StableRNG(0815))
             Symbol(par) => chn[par, iter=n_iter, chain=i_chain]
         end))
     end
-    model = fsitesθ(y_o; pbm = f, xP, σ_o, prior_θP, prior_θIs, helpers_channel)
+    model = fsitesθ(y_o; pbm = f, all_data.xP, all_data.datarow_valid, σ_o, prior_θP, prior_θIs, helpers_channel)
     adtype = AutoForwardDiff(chunksize=12)
     #tmp = sample(rng, model, NUTS(0, 0.65; adtype), 2; initial_params=initial_params[1])
     n_sample_NUTS = 2_000
@@ -776,7 +766,7 @@ function sample_fsitesθ2()
         ))
     end
     initial_params_ = map(_ ->sample_initial_params(rng3), 1:n_threads)
-    model = fsitesθ(y_o; pbm = f, xP, σ_o, prior_θP, prior_θIs, helpers_channel)
+    model = fsitesθ(y_o; pbm = f, all_data.xP, all_data.datarow_valid, σ_o, prior_θP, prior_θIs, helpers_channel)
     adtype = AutoForwardDiff(chunksize=12)
     #tmp = sample(rng3, model, NUTS(0, 0.65; adtype), 2; initial_params=sample_initial_params(rng3))
     n_sample_NUTS = 700
@@ -793,7 +783,7 @@ end
 function sample_fsitesζ()
     @info "sample_fsitesζ"
     include("scratch_include.jl")
-    model = fsitesζ(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζIs, helpers_channel)
+    model = fsitesζ(y_o; pbm = f, all_data.xP, all_data.datarow_valid, σ_o, prior_ζP, prior_ζIs, helpers_channel)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         ζP = log.(rand(init_θP)),
         ζIs = log.(rand(init_θIs)),
@@ -820,7 +810,7 @@ function sample_fsitesζ2()
     @info "sample_fsitesζ2"
     include("scratch_include.jl")
     local rng3, model, sample_initial_params, initial_params, adtype, n_sample_NUTS, chn
-    model = fsitesζ2(y_o; pbm = f, xP, σ_o, prior_ζP, prior_ζIs, helpers_channel)
+    model = fsitesζ2(y_o; pbm = f, all_data.xP, all_data.datarow_valid, σ_o, prior_ζP, prior_ζIs, helpers_channel)
     rng3 = StableRNG(1234)
     sample_initial_params = (rng=StableRNG(1234)) -> InitFromParams((
         ζP = log.(rand(rng, init_θP)),
