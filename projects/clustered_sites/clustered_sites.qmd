@@ -285,8 +285,8 @@ end
 
 Correlation is greatly overesimated?
 ```{julia}
-#CM = HVI.get_hybridproblem_correlation_Ms(prob)
-CM = HVI.get_hybridproblem_correlation_Ms(probo; xM = train_data.xM)
+#CM = HVI.get_hybridproblem_correlation_ζI(prob)
+CM = HVI.get_hybridproblem_correlation_ζI(probo; xM = train_data.xM)
 ```
 
 Leads to slight biases in some parameters of median prediction.

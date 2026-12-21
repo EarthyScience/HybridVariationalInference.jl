@@ -112,13 +112,13 @@ values of the parameter.
 The posterior approximation uses a correlation matrix
 of site parameters at unconstrained scale that is assumed to
 be equal across sites.
-It can be extracted using function [`get_hybridproblem_correlation_Ms`](@ref).
+It can be extracted using function [`get_hybridproblem_correlation_ζI`](@ref).
 
 The actual inversion estimates parameters in component `ρsM` that construct the
 Cholesky factor of the correlation matrix.
 
 ``` julia
-CM = get_hybridproblem_correlation_Ms(probo)
+CM = get_hybridproblem_correlation_ζI(probo)
 ```
 
 ## Predictive Posterior

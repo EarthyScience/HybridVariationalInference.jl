@@ -45,7 +45,8 @@ This tutorial reuses and modifies the fitted object saved at the end of the
 ```{julia}
 fname = "intermediate/basic_cpu_results.jld2"
 print(abspath(fname))
-prob = probo_cor = load(fname, "probo");
+probo, res_solve = load(fname, "probo", "res_solve"; iotype = IOStream);
+prob = probo_cor = probo;
 ```
 
 ## Specifying blocks in correlation structure
@@ -55,7 +56,7 @@ associated blocks in the correlation matrx and requires a specification
 of the block-structure.
 
 This is done by specifying the positions of the end of the blocks for 
-the global (P) and the site-specific parameters (M) respectively using
+the population-level (P) and the individual-level parameters (I) respectively using
 a `NamedTuple` of integer vectors.
 
 The defaults specifies a single entry, meaning, there is only one big
@@ -68,7 +69,7 @@ cor_ends0 = (P=[length(pt.θP)], I=[length(pt.θI)])
 
 The following specification models one-entry blocks for each each parameter
 in the correlation block the site parameters, i.e. treating all parameters
-independently with not modelling any correlations between them.
+independently neglecting any correlations between them.
 
 ```{julia}
 #|  output: true
@@ -88,20 +89,20 @@ With fewer correlations, also the correlation parameters changes.
 Check that the new specification uses fewer parameters.
 ```{julia}
 #| output: true
-length(get_hybridproblem_ϕq(prob)), length(get_hybridproblem_ϕq(prob_ind))
+ϕc_cor = res_solve.ϕc
+ϕc_ind = get_hybridproblem_initial_ϕc(prob_ind)
+length(ϕc_cor.ϕqI), length(ϕc_ind.ϕqI)
 ```
-
 
 ```{julia}
 using OptimizationOptimisers
 import CommonSolve: solve
 
-solver = HybridPosteriorSolver(; alg=Adam(0.02), n_MC=3)
+solver = HybridSolverSite(; alg=Adam(0.01), n_MC=3)
 
-(; probo) = solve(prob_ind, solver; 
-    callback = callback_loss(100), # output during fitting
-    epochs = 20,
-); probo_ind = probo;
+res_solve_ind = solve(prob_ind, solver; 
+    epochs = 200, patience = 20
+); ϕc_ind = res_solve_ind.ϕc;
 ```
 
 ## Compare the correated vs. uncorrelated posterior

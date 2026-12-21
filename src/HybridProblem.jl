@@ -115,6 +115,30 @@ function HybridProblem(prob::HybridProblem; kwargs... )
     update_hybridProblem(prob; scenario = Val(()), kwargs...)
 end
 
+function HybridProblem(; 
+    θP,
+    θI,
+    g,
+    ϕg0,
+    pbm_spec,
+    priors,
+    py,
+    trans,
+    train_dataloader,
+    test_data,
+    n_indiv_train,
+    cor_ends = (P = [length(θP)], I = [length(θI)]),
+    pbm_covars = (),
+    approx_spec::Union{AbstractHVIApproximation, AbstractHVIApproxSpec},
+    penalty_computer::PenaltyComputerOrFunction = ZeroPenaltyComputer(),  
+    ranef = NullRandomEffects(),
+    )
+    HybridProblem(θP, θI, g, ϕg0, pbm_spec, priors, py, trans, train_dataloader,
+        test_data, n_indiv_train; cor_ends, pbm_covars, 
+        approx_spec, penalty_computer, ranef)
+end
+
+
 
 function check_hybridproblem_par_templates(prob::HybridProblem; scenario = ())
     (; θP, θI) = get_hybridproblem_par_templates(prob; scenario)
@@ -177,5 +201,32 @@ end
 
 function get_hybridproblem_ranef(prob::HybridProblem; scenario = ())
     prob.ranef
+end
+
+"""
+    get_hybridproblem_correlation_ζI(prob; scenario = Val(()))
+
+Extract correlation matrix of a problem based on `MeanHVIApproximation`.
+At unconstrained parameter scale.
+"""
+function get_hybridproblem_correlation_ζI(prob::AbstractHybridProblem, ϕc;
+    xM = nothing, scenario = Val(()))
+    UM = get_hybridproblem_cholesky_correlation_ζI(prob, ϕc; xM, scenario)
+    UM' * UM
+end
+
+function get_hybridproblem_cholesky_correlation_ζI(prob::AbstractHybridProblem, ϕc;
+    xM = nothing, scenario = Val(()))
+    ϕqI = ϕc.ϕqI
+    cor_ends = get_hybridproblem_cor_ends(prob; scenario)
+    ϕm = if isnothing(xM)
+        Matrix{eltype(ϕqI)}(undef,0,0)
+    else
+        g, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
+        g(xM, prob.ϕg) # TODO separate state, avoid prob.ϕg
+    end
+    # defined in elbo_site_corr.jl for approx
+    approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
+    get_cholesky_correlation_ζI(prob.approx_spec, ϕqI, cor_ends.I, ϕm)
 end
 

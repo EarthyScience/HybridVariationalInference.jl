@@ -191,3 +191,13 @@ function _uutri2vec!(v::AbstractVector, m::AbstractMatrix)
     v
 end
 
+function get_cholesky_correlation_ζI(
+    ::Union{MeanHVIApproxMatSpec,MeanUniScalingHVIApproxSpec},
+    ϕqI::CA.ComponentVector, cor_ends_I, ϕm::AbstractMatrix=Matrix{eltype(ϕqI)}[],)
+    # correlations only depend on globally optimized parameters ϕq.ρsM
+    ρsM = ϕqI[Val(:ρsI)]
+    UM = transformU_block_cholesky1(ρsM, cor_ends_I)
+end
+
+
+

@@ -35,7 +35,7 @@ function refit_clusters(rng, probo, solver, xM ;
     n_aggsplits = 5, 
     n_cluster_sub = 4,
     )
-    Ucor = get_hybridproblem_cholesky_correlation_Ms(probo; xM, scenario)
+    Ucor = get_hybridproblem_cholesky_correlation_ζI(probo; xM, scenario)
     (; X, σMs) = extract_MLpred(probo, xM; scenario)
     σM = vec(median(σMs; dims=2))
     # first clustering based on uncertainty of unclusterd sites but with argument cluster_rep
