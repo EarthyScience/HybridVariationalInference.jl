@@ -210,7 +210,7 @@ function get_hybridproblem_n_indiv_train end
 """
     get_hybridproblem_n_batchmax(::AbstractHybridProblem; scenario)
 
-Provide the maxium number of individuals within one batch. 
+Provide the maximum number of individuals within one batch. 
 Defaults to the number of individuals in the first batch of the problem's dataloader.
 """
 function get_hybridproblem_n_batchmax(prob::AbstractHybridProblem; scenario=())

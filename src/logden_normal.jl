@@ -1,6 +1,6 @@
 """
-    neg_logden_indep_normal!(obs, μ, logσ2s, datarow_valid; σfac=1.0) 
-    neg_logden_indep_normal!!(obs_buffer = similar, args...; kwargs...) 
+    neg_logden_indep_normal(obs, μ, logσ2s, datarow_valid; σfac=1.0) 
+    neg_logden_indep_normal!(nLs, obs, μ, logσ2s, datarow_valid; σfac=1.0) 
 
 Compute the negative Log-density of `obs` for multiple independent normal distributions,
 given estimated means `μ` and estimated log of variance parameters `logσ2s`.

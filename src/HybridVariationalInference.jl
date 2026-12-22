@@ -156,9 +156,9 @@ include("logden_normal.jl")
 export get_ca_starts, get_ca_ends, get_cor_count
 include("cholesky.jl")
 
-export neg_elbo_gtf, sample_posterior, predict_hvi, ZeroPenaltyComputer
-export predict_hvi_and_compute_elbo_components
-export get_hybridproblem_correlation_Ms, get_hybridproblem_cholesky_correlation_Ms
+export neg_elbo_gtf, sample_posterior, predict_stat, ZeroPenaltyComputer
+#export predict_hvi_and_compute_elbo_components
+export get_hybridproblem_correlation_ζI, get_hybridproblem_cholesky_correlation_ζI
 export get_marginal_std
 export NegLogDensity, NegElbo, NegElboFixϕgμI
 export prepare_elbo_helpers

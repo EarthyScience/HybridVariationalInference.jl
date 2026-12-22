@@ -53,7 +53,7 @@ end
 end
 
 @inline function HVI.apply_model!(y, app::LuxApplicator, x, ϕ; is_testmode=false) 
-    # inlining might help escpae analysis of y being a reshape or view
+    # inlining might help escape analysis of y being a reshape or view
     ϕd = CA.getdata(ϕ)
     if (ϕ isa SubArray) && (ϕ.parent isa GPUArraysCore.AbstractGPUArray)
         # Lux has problems with SubArrays of GPUArrays, need to convert to plain Array

@@ -184,9 +184,9 @@ to support independent multivariate normal distribution.
 It usually corresponds to the type used in other ML-parts of the model, e.g. `Float32`.
 """
 function NormalScalingModelApplicator(
-    app::AbstractModelApplicator, lowers, uppers, FT::Type; 
-    range_scaled = nothing, #1:0,
-    repeat_inner::Integer = 1) 
+    app::AbstractModelApplicator, lowers, uppers, FT::Type;
+    repeat_inner::Integer = 1, kwargs...) 
+    @assert length(lowers) == length(uppers)
     pars = map(lowers, uppers) do lower, upper
         dζ = fit(Normal, @qp_l(lower), @qp_u(upper))
         params(dζ)
@@ -194,6 +194,7 @@ function NormalScalingModelApplicator(
     # use collect to make it an array that works with gpu
     μ = repeat(collect(FT, first.(pars)); inner=(repeat_inner,))  
     σ = repeat(collect(FT, last.(pars)); inner=(repeat_inner,))
+    range_scaled = 1:length(μ)
     app = if isnothing(range_scaled) || isempty(range_scaled) || (repeat_inner == 1)
         NormalScalingModelApplicator(app, μ, σ, range_scaled)
     else
@@ -204,20 +205,20 @@ function NormalScalingModelApplicator(
     end
 end
 
-function NormalScalingModelApplicator(
-    app::AbstractModelApplicator, μ, σ; 
-    range_scaled = nothing,  # empty range indicates rescaling all outputs
-    repeat_inner::Integer = 1) 
-    pars = map(lowers, uppers) do lower, upper
-        dζ = fit(Normal, @qp_l(lower), @qp_u(upper))
-        params(dζ)
-    end
-    # use collect to make it an array that works with gpu
-    μ = repeat(collect(FT, first.(pars)); inner=(repeat_inner,))  
-    σ = repeat(collect(FT, last.(pars)); inner=(repeat_inner,))
-    range_scaled_rep = isnothing(range_scaled) ? nothing : repeat(range_scaled, inner=repeat_inner)
-    NormalScalingModelApplicator(app, μ, σ, range_scaled_rep)
-end
+# function NormalScalingModelApplicator(
+#     app::AbstractModelApplicator, lowers, uppers; 
+#     range_scaled = 1:length(lowers),  
+#     repeat_inner::Integer = 1) 
+#     pars = map(lowers, uppers) do lower, upper
+#         dζ = fit(Normal, @qp_l(lower), @qp_u(upper))
+#         params(dζ)
+#     end
+#     # use collect to make it an array that works with gpu
+#     μ = repeat(collect(FT, first.(pars)); inner=(repeat_inner,))  
+#     σ = repeat(collect(FT, last.(pars)); inner=(repeat_inner,))
+#     range_scaled_rep = isnothing(range_scaled) ? nothing : repeat(range_scaled, inner=repeat_inner)
+#     NormalScalingModelApplicator(app, μ, σ, range_scaled_rep)
+# end
 
 
 function apply_model(app::NormalScalingModelApplicator, x, ϕ; kwargs...)
@@ -265,7 +266,7 @@ function apply_model!(y, app::NormalScalingModelApplicator, x, ϕ; kwargs...)
             y[ri,j] = norminvcdf(app.μ[i], app.σ[i], y[ri,j])
         end
         # shortcircuits the might_alias but Enzyme still gets a mismatched activity of
-        #   the not-taken runtime branch (activity differs on wheter its copied or not)
+        #   the not-taken runtime branch (activity differs on whether its copied or not)
         # v = view(y,app.range_scaled,:)
         # v .= norminvcdf.(app.μ, app.σ, v)
     else
@@ -295,6 +296,25 @@ struct RangeScalingModelApplicator{VF,A,RS<:Union{Nothing,UnitRange{Int}}} <: Ab
     width::VF
     app::A
     range_scaled::RS # concrete type parameter rather than Union field: required by Enzyme
+end
+
+"""
+    RangeScalingModelApplicator(app, lowers, uppers, FT::Type) 
+
+Provide the target ranges by vectors `lower` and `upper`. The size of both
+outputs must correspond to the size of the output of `app`.
+
+"""
+function RangeScalingModelApplicator(
+    app::AbstractModelApplicator, 
+    lowers::VT, uppers::VT,
+    FT::Type;
+    ) where VT<:AbstractVector
+    @assert length(lowers) == length(uppers)
+    range_scaled = 1:length(lowers)
+    width = collect(FT, uppers .- lowers)
+    lowersFT = collect(FT, lowers) # convert eltype
+    RangeScalingModelApplicator(lowersFT, width, app, range_scaled)
 end
 
 function apply_model(app::RangeScalingModelApplicator, x, ϕ; kwargs...)
@@ -334,24 +354,6 @@ function combine_range(res0, res_scaled, range_scaled)
 end
 
 
-
-"""
-    RangeScalingModelApplicator(app, lowers, uppers, FT::Type; repeat_inner::Integer = 1) 
-
-Provide the target ranges by vectors `lower` and `upper`. The size of both
-outputs must correspond to the size of the output of `app`.
-
-"""
-function RangeScalingModelApplicator(
-    app::AbstractModelApplicator, 
-    lowers::VT, uppers::VT,
-    FT::Type;
-    range_scaled = nothing
-    ) where VT<:AbstractVector
-    width = collect(FT, uppers .- lowers)
-    lowersFT = collect(FT, lowers) # convert eltype
-    RangeScalingModelApplicator(lowersFT, width, app, range_scaled)
-end
 
 
 """

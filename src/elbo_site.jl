@@ -271,13 +271,13 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     #     Matrix (n_M x n_MC) with population covariates - differs across MC
     # on update -> sync corresponding function within grad_neg_elbo_sites
     if hi.ζsI isa PAT.DiffCache
-        # Gradiend called twice because of different dimensions need to pick the Dual
+        # Gradient called twice because of different dimensions need to pick the Dual
         template = eltype(ϕqIc) <: ForwardDiff.Dual ? ϕqIc : θsP
         hi = map_leaves_nt(x -> x isa PAT.DiffCache ? PAT.get_tmp(x, template) : x, hi)
     end
     local n_θI, ϕm_mc, n_MC
     n_θI, n_MC = size(hi.ζsI)
-    # ϕm_mc is either matrix or vector depeding on whether ζsP_resid_cov is nothing
+    # ϕm_mc is either matrix or vector depending on whether ζsP_resid_cov is nothing
     ϕm_mc = expand_ϕm_ζsP_resid_cov(hi.ϕm_mc, ϕm_g, ζsP_resid_cov, n_θI) 
     #ζsI, logσ_ζI, rnorm, ϕqc::AbstractVector{T}, ϕm::AbstractMatrix, buffer_nθI::AbstractVector
     set_ζsI!(hi.ζsI, hi.logσ_ζI, loss_mode, approx, rnormM, ϕqIc, ϕm_mc, cor_endsI, hi.sample_buffers)
@@ -289,13 +289,13 @@ function compute_nelboi_z!(hi, loss_mode::AbstractElboLossMode, approx::Abstract
     compute_nLi!(hi.nLy, hi.y, θsP, hi.θsI, nljoint_args_indi, nljoint_args_fix, hi);
     exp_nL = sum(hi.nLy) / n_MC
     # in order to yield similar weights of population and individual parameters
-    #   devide the exp_ladJacTM by n_indiv. otherwise
+    #   divide the exp_ladJacTM by n_indiv. otherwise
     #      with exp-backtransformation, decreases ζI to decrease exp_ladJacTM 
     #      at the expense of increased ζP, whose ladJacTM only counts once
     # individual components of the ELBO are estimated using a sample/batch of sites
     #    need to correct by n_indiv_train/n_indiv_batch
     #    n_indiv cannot be assumed constant because of fewer in last batch 
-    # assume transformation and sampling occuring only once across all sites
+    # assume transformation and sampling occurring only once across all sites
     #    corresponds to alleatoric uncertainty?
     sum_logσ_ζI = sum(hi.logσ_ζI)
     hi.sum_logσ_ζI[] = ForwardDiff.value(sum_logσ_ζI)
@@ -412,7 +412,7 @@ function prepare_elbo_helpers(h::NamedTuple, prob::AbstractHybridProblem; scenar
     prepare_elbo_helpers(h; approx_spec, cor_ends, kwargs...)
 end
 
-# update exisitng helpers for new n_MC or new n_indiv, but keep existing buffers and diffcache
+# update existing helpers for new n_MC or new n_indiv, but keep existing buffers and diffcache
 function prepare_elbo_helpers(h::NamedTuple; approx_spec::AbstractHVIApproxSpec, cor_ends, 
     n_MC = size(h.ζsP,2), 
     n_indiv = length(h.helpers_indiv),

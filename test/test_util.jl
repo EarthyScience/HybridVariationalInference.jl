@@ -30,7 +30,7 @@ end
 end
 
 @testset "VcatCAs vector" begin
-    # need [] to compare with scalars, because it returns a zero-dimenstional view
+    # need [] to compare with scalars, because it returns a zero-dimensional view
     n_θP = 2; n_θI = 3
     pt = CA.ComponentVector(NamedTuple(Symbol("p"*string(i)) => i for i in 1:n_θP))
     mt = CA.ComponentVector(NamedTuple(Symbol("m"*string(i)) => i for i in 1:n_θI))

@@ -5,6 +5,9 @@ extend-exclude = ["docs/src_stash/"]
 SOM = "SOM"
 negLogLik = "negLogLik"
 Missings = "Missings"
+Ist = "Ist"
+LogLik = "LogLik"
+Lik = "Lik"
 
 [default.extend-identifiers]
 bse = "bse"

@@ -25,7 +25,7 @@ First load necessary packages.
 using HybridVariationalInference
 using StableRNGs
 using ComponentArrays: ComponentArrays as CA
-using Lux # for reloading the optimized problem
+import Lux # for reloading the optimized problem
 using DistributionFits
 using JLD2
 using CairoMakie
@@ -137,23 +137,26 @@ scatter!(ax, θmean, θsd)
 fig
 ```
 
-TODO use HVI.predict_stat
-TODO
+Alternatively, the statistics can be obtained without storing full random samples by function `predict_stat`.
+```{julia}
+hp_stat, hi_agg_stat = predict_stat(rng, probo, res_solve.ϕc; n_sample_pred);
+θmean, θsd = hi_agg_stat.θsI[par,"mean",:], hi_agg_stat.θsI[par,"std",:]
+```
+
 We see that $K_1$ across sites ranges from about 0.18 to 0.25, and that
-its estimated uncertainty is about 0.04, slightly decreasing with the 
-values of the parameter.
+its estimated uncertainty is about 0.02.
 
 ## Correlations among site parameters at uncronstrained scale
 The posterior approximation uses a correlation matrix 
 of site parameters at unconstrained scale that is assumed to
 be equal across sites.
-It can be extracted using function [`get_hybridproblem_correlation_Ms`](@ref).
+It can be extracted using function [`get_hybridproblem_correlation_ζI`](@ref).
 
 The actual inversion estimates parameters in component `ρsI` that construct the
 Cholesky factor of the correlation matrix.
 
 ```{julia}
-CM = get_hybridproblem_correlation_Ms(probo, res_solve.ϕc)
+CM = get_hybridproblem_correlation_ζI(probo, res_solve.ϕc)
 ```
 
 ## Predictive Posterior
@@ -173,14 +176,21 @@ Again, the second dimension is the sample, and the last dimension is the
 individual.
 The first dimension is the observation within one individual site.
 
+Return of `predict_stat`, provides statistics without storing all the samples.
+```{julia}
+#|  output: true
+size(hi_agg_stat.y), keys(hi_agg_stat.y[1,:,1])
+```
+
 Lets look on how the uncertainty of the 4th observations scales with its 
 predicted magnitude across sites.
 
 ```{julia}
 #|  output: true
 i_obs = 4
-ymean = [mean(y[i_obs,:,s]) for s in axes(θsIs, 3)]
-ysd = [std(y[i_obs,:,s]) for s in axes(θsIs, 3)]
+# ymean = [mean(y[i_obs,:,s]) for s in axes(θsIs, 3)]
+# ysd = [std(y[i_obs,:,s]) for s in axes(θsIs, 3)]
+ymean, ysd = hi_agg_stat.y[i_obs, "mean", :], hi_agg_stat.y[i_obs, "std", :]
 fig = Figure(); ax = Axis(fig[1,1], xlabel="mean(y$i_obs)",ylabel="sd(y$i_obs)")
 scatter!(ax, ymean, ysd) 
 fig

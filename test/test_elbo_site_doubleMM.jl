@@ -171,7 +171,7 @@ end
     # dϕ.ϕqP
 end
 
-function test_scen(sceanrio::Val{scen}; call_only = false) where scen
+function test_scen(scenario::Val{scen}; call_only = false) where scen
     # call_only = false
     # in order to test inversion, set the dataloader to the synthetic data
     rng1 = rng = StableRNG(111)

@@ -123,8 +123,8 @@ end;
     r = logistic.(randn(Float32, 10)) # 0..1
     lowers = collect(exp.(1.0:5.0)) # different magnitudes
     uppers = lowers .* 2
-    range_scaled = 2 .+ (1:length(lowers))
-    g = RangeScalingModelApplicator(app, lowers, uppers, eltype(r); range_scaled)
+    range_scaled = (1:length(lowers))
+    g = RangeScalingModelApplicator(app, lowers, uppers, eltype(r))
     y = @inferred g(r, [])
     width = uppers .- lowers
     @test y[range_scaled] ≈ (r[range_scaled] .* width .+ lowers)

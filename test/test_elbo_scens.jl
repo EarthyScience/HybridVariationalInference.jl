@@ -93,7 +93,7 @@ end
 @testset "HybridPointSolver partialbatch" begin
     # using a batchsize of 17 to force a smaller batch in the end
     scenario = Val((HVI._val_value(scenario_base)..., :partialbatch,))
-    #test_scen(scenario) # TOOD uncomment when working
+    #test_scen(scenario) # TODO uncomment when working
 end
 
 @testset "HybridPointSolver useSitePBM" begin
