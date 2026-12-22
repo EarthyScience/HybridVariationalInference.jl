@@ -153,68 +153,36 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     NMCT = loss_mode isa NegLogDensity ? 1 : NMCT_ELBO
     train_loader = get_hybridproblem_train_dataloader(prob; scenario)
     # TODO replace key itrain_sites by i_indiv_train 
-    tmp = get_hybridproblem_test_data(prob; scenario) 
+    tmp = get_hybridproblem_test_data(prob; scenario)
     indiv_args_test = (;tmp.xM, tmp.xP, tmp.y_o, tmp.y_unc, tmp.datarow_valid, tmp.i_indiv_train)
-    keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
-    indiv_args1 = NamedTuple{keys_indiv}(first(train_loader))
+    @assert keys(indiv_args_test) == KEYS_INDIV
+    indiv_args1 = NamedTuple{KEYS_INDIV}(first(train_loader))
     n_indiv_test = size(indiv_args_test.y_o,2)
     n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
     n_batchmax = train_loader.batchsize
-    @assert n_batchmax >= size(indiv_args1.y_o,2) 
+    @assert n_batchmax >= size(indiv_args1.y_o,2)
     #
-    g, ϕg0 = get_hybridproblem_MLapplicator(prob; scenario)
+    # interpret ϕq by the axes of the problem, ϕ0c needs only to match in length
     par_templates = get_hybridproblem_par_templates(prob; scenario)
-    n_θP = length(par_templates.θP)
-    n_θI = length(par_templates.θI)
-    (; transP, transI) = get_hybridproblem_transforms(prob; scenario)
     cor_ends = get_hybridproblem_cor_ends(prob; scenario)
-    local approx_spec, ϕqPc, ϕqIc, intϕqP, intϕqI
     approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
     (;ϕqPc, ϕqIc) = create_hybrid_ϕuncs(approx_spec, par_templates.θP; cor_ends)
-    intϕqP = get_concrete(ComponentArrayInterpreter(ϕqPc))
-    intϕqI = get_concrete(ComponentArrayInterpreter(ϕqIc))
     @assert length(ϕ0c.ϕqP) == length(ϕqPc)
     @assert length(ϕ0c.ϕqI) == length(ϕqIc)
+    ϕq_templates = (ϕqP = ϕqPc, ϕqI = ϕqIc)
     ϕc = map(copy, ϕ0c)
-    ϕqPc = ϕc.ϕqP
-    ϕqIc = ϕc.ϕqI
-    #
-    approx = get_HVIApproximation(approx_spec; ϕqPc, ϕqIc)
-    diffchunk = ForwardDiff.Chunk(8)
-    pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
-    pbm = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, Val(NMC), diffchunk)      
-    nljoint_args_fix =(;
-         f! = pbm, 
-         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
-         )
-    # test loss is evaluated with NMCT samples, requiring a pbm with NMCT columns
-    pbm_test = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, Val(NMCT), diffchunk)
-    nljoint_args_fix_test = (;nljoint_args_fix..., f! = pbm_test)
-    h0 = prepare_elbo_helpers(prob; scenario, ϕc, y_o = indiv_args1.y_o, n_MC=NMC);
-    h0_test = prepare_elbo_helpers(prob; scenario, ϕc, y_o = indiv_args_test.y_o, n_MC=NMCT);
+    # training batches with NMC samples, test sites with NMCT samples
+    ctx = build_eval_context(prob, ϕc; scenario, n_MC_val = Val(NMC),
+        n_indiv = n_batchmax, y_o = indiv_args1.y_o, ϕq_templates)
+    ctx_test = build_eval_context(prob, ϕc; scenario, n_MC_val = Val(NMCT),
+        n_indiv = n_indiv_test, y_o = indiv_args_test.y_o, ϕq_templates, is_testmode = true)
     if TRAIN
-        indiv_args_train =  NamedTuple{keys(indiv_args_test)}(train_loader.data)
-        h0_train = prepare_elbo_helpers(prob; scenario, ϕc, y_o = indiv_args_train.y_o, n_MC=NMC);
-        rnormPM_train = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMC, n_indiv=n_indiv_train)
+        indiv_args_train = NamedTuple{KEYS_INDIV}(train_loader.data)
+        ctx_train = build_eval_context(prob, ϕc; scenario, n_MC_val = Val(NMC),
+            n_indiv = n_indiv_train, y_o = indiv_args_train.y_o, ϕq_templates,
+            is_testmode = true)
     end
-    rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMC, n_indiv=n_batchmax)
-    rnormPM_test = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC=NMCT, n_indiv=n_indiv_test)
-    #
-    # priors = get_hybridproblem_priors(prob; scenario)
-    # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
-    # priorsM = Tuple(priors[k] for k in keys(par_templates.θI))
-    pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
-    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
-    sample_args = (;
-        approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transI, n_indiv_train)
-    sample_args_test = (;sample_args..., is_testmode = true)
-    # randnPM!(rng, rnormPM)
-    #primal = neg_elbo_sites!(h0, loss_mode, ϕ, rnormPM, sample_args, indiv_args1, nljoint_args_fix)
-    # res0, gradh0 = grad_neg_elbo_sites(
-    #     h0, (;), loss_mode, ϕ, rnormPM, sample_args, indiv_args1, nljoint_args_fix; solver.n_MC_val,
-    #     #n_workers = 3,
-    #     )
+    h0, h0_test = ctx.h, ctx_test.h
     #
     ϕ = map(CA.getdata, ϕc)
     opt_state = Optimisers.setup(solver.alg, ϕ);  # initialise this optimiser's momentum etc.
@@ -228,9 +196,9 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     gradh = (;)
     # draw test random numbers only once, so that changes in loss_test
     # are due to changes in ϕ rather than to MC noise
-    randnPM!(rng, rnormPM_test)
-    loss_test_fun = ϕ -> neg_elbo_sites!(h0_test, loss_mode, ϕ, rnormPM_test,
-        sample_args_test, indiv_args_test, nljoint_args_fix_test)
+    randnPM!(rng, ctx_test.rnormPM)
+    loss_test_fun = ϕ -> neg_elbo_sites!(ctx_test.h, loss_mode, ϕ, ctx_test.rnormPM,
+        ctx_test.sample_args, indiv_args_test, ctx_test.nljoint_args_fix)
     loss_test0 = loss_test_fun(ϕ)
     @show loss_test0
     loss_test = loss_test0
@@ -293,13 +261,13 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
         is_eval = epoch == epoch_next_eval
         #i,data_batch_ = first(enumerate(train_loader))
         for (i, data_batch_) in enumerate(train_loader)
-            indiv_args = NamedTuple{keys(indiv_args_test)}(data_batch_)
+            indiv_args = NamedTuple{KEYS_INDIV}(data_batch_)
             if !(loss_mode isa NegLogDensity)
-                randnPM!(rng, rnormPM)   
+                randnPM!(rng, ctx.rnormPM)   
             end
             grad_cv, gradh = grad_neg_elbo_sites(
             #grad_cv, gradh = grad_neg_elbo_sites_enzyme(
-                h0, gradh, loss_mode, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix; 
+                ctx.h, gradh, loss_mode, ϕ, ctx.rnormPM, ctx.sample_args, indiv_args, ctx.nljoint_args_fix; 
                 solver.n_MC_val,
                 #n_workers = 3,
                 )
@@ -427,8 +395,9 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
             @show round(ttime, digits=1), epoch, loss_test, loss_test_best, epoch_best, n_testepochs
             #@show exp.(ϕ.ϕqP[1:2]), grad_cv.ϕqP
             if TRAIN
-                randnPM!(rng, rnormPM_train)   
-                loss_train = neg_elbo_sites!(h0_train, loss_mode, ϕ, rnormPM_train, sample_args_test, indiv_args_train, nljoint_args_fix)
+                randnPM!(rng, ctx_train.rnormPM)   
+                loss_train = neg_elbo_sites!(ctx_train.h, loss_mode, ϕ, ctx_train.rnormPM,
+                    ctx_train.sample_args, indiv_args_train, ctx_train.nljoint_args_fix)
                 @show loss_train
             end
         end
@@ -517,6 +486,84 @@ function get_batch_indices_record(n_batches; n_max = 32, n_last = 16)
     vcat(i_mid, i_first_last:(n_batches - 1))
 end
 
+# keys of the components of a batch of individual (site) data, i.e. of an element
+# of the training dataloader
+const KEYS_INDIV = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
+
+"""
+    build_eval_context(prob, ϕc; scenario, n_MC_val, n_indiv, y_o, kwargs...)
+
+Collect the arguments for evaluating the loss, [`neg_elbo_sites!`](@ref), or its
+gradient for batches of up to `n_indiv` sites with `n_MC` Monte-Carlo samples,
+given by `n_MC_val = Val(n_MC)`.
+
+Returns a NamedTuple with components
+- `h`: preallocated helpers, see [`prepare_elbo_helpers`](@ref)
+- `rnormPM`: buffer of random numbers, see [`prepare_rnorm`](@ref)
+- `sample_args`: arguments for sampling parameters from the approximation
+- `nljoint_args_fix`: the process-based model applicator with `n_MC` columns, and
+  the negative log-density of the observations
+
+# Keyword arguments
+- `y_o`: observations of a batch, whose size determines the size of `h`
+- `is_testmode = false`: apply the ML model in test mode, e.g. without dropout
+- `elbo_helpers = nothing`: helpers `h` to use instead of creating them from `y_o`
+- `use_diff_cache = Val(true)`: passed to `prepare_elbo_helpers`, set to
+  `Val(false)` if no gradients are computed
+- `ϕq_templates = (ϕqP = ϕc.ϕqP, ϕqI = ϕc.ϕqI)`: ComponentVectors whose axes
+  are used to interpret plain vectors of `ϕqP` and `ϕqI`
+- `θ_template = ϕc.ϕqP`: array whose element type is used for the
+  process-based model applicator
+"""
+function build_eval_context(prob::AbstractHybridProblem, ϕc; scenario,
+    n_MC_val::Val{NMC}, n_indiv::Integer,
+    y_o = nothing,
+    is_testmode::Bool = false,
+    use_diff_cache = Val(true),
+    elbo_helpers = nothing,
+    ϕq_templates = (ϕqP = ϕc.ϕqP, ϕqI = ϕc.ϕqI),
+    θ_template = ϕc.ϕqP,
+    diffchunk = ForwardDiff.Chunk(8),
+) where {NMC}
+    par_templates = get_hybridproblem_par_templates(prob; scenario)
+    n_θP = length(par_templates.θP)
+    n_θI = length(par_templates.θI)
+    g, _ = get_hybridproblem_MLapplicator(prob; scenario)
+    (; transP, transI) = get_hybridproblem_transforms(prob; scenario)
+    cor_ends = get_hybridproblem_cor_ends(prob; scenario)
+    approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
+    intϕqP = get_concrete(ComponentArrayInterpreter(ϕq_templates.ϕqP))
+    intϕqI = get_concrete(ComponentArrayInterpreter(ϕq_templates.ϕqI))
+    approx = get_HVIApproximation(approx_spec; ϕqPc = ϕc.ϕqP, ϕqIc = ϕc.ϕqI)
+    pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
+    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))
+    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
+    sample_args = (;
+        approx, g, is_testmode, pbm_covar_indices, intϕqP, intϕqI, cor_ends,
+        transP, transI, n_indiv_train)
+    pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
+    nljoint_args_fix = (;
+        f! = get_PBModelApplicator(pbm_spec, θ_template, n_MC_val, diffchunk),
+        fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
+    )
+    rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC = NMC, n_indiv)
+    h = !isnothing(elbo_helpers) ? elbo_helpers :
+        prepare_elbo_helpers(prob; scenario, ϕc, y_o, n_MC = NMC, use_diff_cache)
+    (; h, rnormPM, sample_args, nljoint_args_fix)
+end
+
+"""
+    without_diffcache(h, θI_template)
+
+Convert the `DiffCache` components of the individual helpers of `h` to plain arrays,
+for evaluation without gradients.
+"""
+function without_diffcache(h, θI_template)
+    h.helpers_indiv[1][1] isa PAT.DiffCache || return h
+    (; h..., helpers_indiv = map(
+        hi -> map_leaves_nt(x -> PAT.get_tmp(x, θI_template), hi), h.helpers_indiv))
+end
+
 function prepare_elbo_helpers(prob::AbstractHybridProblem; scenario=(), 
     ϕc=get_hybridproblem_initial_ϕc(prob; scenario),    
     y_o, n_MC=3, kwargs...)
@@ -576,60 +623,13 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
         y_o = first(dataloader)[3], 
         n_MC=1, use_diff_cache = Val(false)), 
 )
-    # TODO remove redundancy with solve
-    h0 = elbo_helpers
-    keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
-    indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
-    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
-    n_obs, n_indiv_batch = size(indiv_args1.y_o)
-    #
+    n_indiv_batch = size(first(dataloader)[3], 2)
     par_templates = get_hybridproblem_par_templates(prob; scenario)
-    n_θP = length(par_templates.θP)
-    n_θI = length(par_templates.θI)
-    g, ϕg = get_hybridproblem_MLapplicator(prob; scenario)
-    # TODO: separate parameters from problem description - right now optimized
-    (; transP, transI) = get_hybridproblem_transforms(prob; scenario)
-    cor_ends = get_hybridproblem_cor_ends(prob; scenario)
-    approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
-    # need to get axes of ϕqP and ϕqI 
-    #(;ϕqPc, ϕqIc) = create_hybrid_ϕuncs(approx_spec, par_templates.θP; cor_ends)
-    ϕqPc = ϕc.ϕqP
-    ϕqIc = ϕc.ϕqI
-    intϕqP = get_concrete(ComponentArrayInterpreter(ϕqPc))
-    intϕqI = get_concrete(ComponentArrayInterpreter(ϕqIc))
-    approx = get_HVIApproximation(approx_spec; ϕqPc, ϕqIc)
-    #
-    diffchunk = ForwardDiff.Chunk(8)
-    pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
-    pbm = get_PBModelApplicator(pbm_spec, par_templates.θP, Val(1), diffchunk)      
-    nljoint_args_fix =(;
-         f! = pbm, 
-         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
-         )
-    n_M = get_numberof_MLinputs(approx, par_templates.θI)
-    n_cov = get_hybridproblem_n_covar(prob; scenario)
-    pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
-    n_covP = length(pbm_covars)
-    rnormPM = prepare_rnorm(ϕqPc; n_θP, n_θI, n_MC=1, n_indiv=n_indiv_batch)
-    #
-    py = get_hybridproblem_neg_logden_obs(prob; scenario)
-    # priors = get_hybridproblem_priors(prob; scenario)
-    # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
-    # priorsM = Tuple(priors[k] for k in keys(par_templates.θI))
-    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
-    sample_args = (;
-        approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transI, n_indiv_train)
-    sample_args_test = (;sample_args..., is_testmode = true)
-    #nljoint_args_fix_test = (;nljoint_args_fix..., f! = ) 
-    # convert from DiffCache to normal vector
-    h0p = if h0.helpers_indiv[1][1] isa PAT.DiffCache 
-        h0p = (; h0..., helpers_indiv = map(
-            hi -> map_leaves_nt(x -> PAT.get_tmp(x, par_templates.θI), hi), h0.helpers_indiv))
-    else
-        h0
-    end
-    n_batchmax = dataloader.batchsize #size(indiv_args1.xM,2)
+    (; h, rnormPM, sample_args, nljoint_args_fix) = build_eval_context(prob, ϕc; scenario,
+        n_MC_val = Val(1), n_indiv = n_indiv_batch, elbo_helpers,
+        θ_template = par_templates.θP, is_testmode = true)
+    h0p = without_diffcache(h, par_templates.θI)
+    n_batchmax = dataloader.batchsize
     #
     ϕ = map(CA.getdata, ϕc)
     h1 = h0p.helpers_indiv[1]
@@ -643,7 +643,7 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
     init = map(x -> x[:,1:0],hi_agg_batch)
     # maybe rather than reducing, write into preallocated array
     hi_agg = mapfoldl(red, enumerate(dataloader); init) do (i_batch, data_batch)
-        indiv_args = NamedTuple{keys_indiv}(data_batch)
+        indiv_args = NamedTuple{KEYS_INDIV}(data_batch)
         local n_indiv_batch
         n_indiv_batch = size(indiv_args.xM,2)
         neg_elbo_sites!(h0p, NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
@@ -751,62 +751,15 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
         use_diff_cache = Val(false)),
 )  
     is_ret_sample = (keys_stat == ())
-    h0 = elbo_helpers
-    #dataloader = get_hybridproblem_train_dataloader(prob; scenario)
-    keys_indiv = (:xM, :xP, :y_o, :y_unc, :datarow_valid, :i_indiv_train)
-    indiv_args1 = NamedTuple{keys_indiv}(first(dataloader))
-    n_obs = size(indiv_args1.y_o, 1)
     # new dataloader maybe provided
-    n_batchmax = dataloader.batchsize #get_hybridproblem_n_batchmax(prob; scenario)
-    n_indiv_train = get_hybridproblem_n_indiv_train(prob; scenario)
-    #
+    n_batchmax = dataloader.batchsize
     par_templates = get_hybridproblem_par_templates(prob; scenario)
-    n_θP = length(par_templates.θP)
-    n_θI = length(par_templates.θI)
-    g, ϕg = get_hybridproblem_MLapplicator(prob; scenario)
-    (; transP, transI) = get_hybridproblem_transforms(prob; scenario)
-    cor_ends = get_hybridproblem_cor_ends(prob; scenario)
-    approx_spec = get_hybridproblem_HVIApproxSpec(prob; scenario)
-    # need to get axes of ϕqP and ϕqI 
-    #(;ϕqPc, ϕqIc) = create_hybrid_ϕuncs(approx_spec, par_templates.θP; cor_ends)
-    ϕqPc = ϕc.ϕqP
-    ϕqIc = ϕc.ϕqI
-    intϕqP = get_concrete(ComponentArrayInterpreter(ϕqPc))
-    intϕqI = get_concrete(ComponentArrayInterpreter(ϕqIc))
-    approx = get_HVIApproximation(approx_spec; ϕqPc, ϕqIc)
-    #
-    # TODO smaller diffchunk from helpers?
-    diffchunk = ForwardDiff.Chunk(8)
-    pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
     # TODO avoid Val(n_sample_pred) - but maybe ok because of function barrier
     #   and writing to already seized array
-    pbm = get_PBModelApplicator(pbm_spec, par_templates.θP, Val(n_sample_pred), diffchunk)      
-    nljoint_args_fix =(;
-         f! = pbm, 
-         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
-         )
-    n_M = get_numberof_MLinputs(approx, par_templates.θI)
-    n_cov = get_hybridproblem_n_covar(prob; scenario)
-    pbm_covars = get_hybridproblem_pbmpar_covars(prob; scenario)
-    n_covP = length(pbm_covars)
-    rnormPM = prepare_rnorm(ϕqPc; n_θP, n_θI, n_MC=n_sample_pred, n_indiv=n_batchmax)
-    #
-    py = get_hybridproblem_neg_logden_obs(prob; scenario)
-    # priors = get_hybridproblem_priors(prob; scenario)
-    # priorsP = Tuple(priors[k] for k in keys(par_templates.θP))
-    # priorsM = Tuple(priors[k] for k in keys(par_templates.θI))
-    pbm_covar_indices = pbm_covar_indices_from(pbm_covars, keys(par_templates.θP))        
-    sample_args = (;
-        approx, g, is_testmode = false, pbm_covar_indices, intϕqP, intϕqI, cor_ends, 
-        transP, transI, n_indiv_train)
-    sample_args_test = (;sample_args..., is_testmode = true)
-    # convert from DiffCache to normal vector
-    h0p = if h0.helpers_indiv[1][1] isa PAT.DiffCache 
-        h0p = (; h0..., helpers_indiv = map(
-            hi -> map_leaves_nt(x -> PAT.get_tmp(x, par_templates.θI), hi), h0.helpers_indiv))
-    else
-        h0
-    end
+    (; h, rnormPM, sample_args, nljoint_args_fix) = build_eval_context(prob, ϕc; scenario,
+        n_MC_val = Val(n_sample_pred), n_indiv = n_batchmax, elbo_helpers,
+        θ_template = par_templates.θP, is_testmode = true)
+    h0p = without_diffcache(h, par_templates.θI)
     #
     ϕ = map(CA.getdata, ϕc)
     h1 = h0p.helpers_indiv[1]
@@ -821,7 +774,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     hi_agg = mapfoldl(red, enumerate(dataloader), init=map(x -> x[:,:,1:0], hi_agg_batch)
             ) do (i_batch, data_batch)
         local indiv_args, n_indiv_batch
-        indiv_args = NamedTuple{keys_indiv}(data_batch)
+        indiv_args = NamedTuple{KEYS_INDIV}(data_batch)
         n_indiv_batch = size(indiv_args.xP,2)
         randnPM!(rng, rnormPM) 
         neg_elbo_sites!(h0p, NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)

@@ -72,7 +72,10 @@ import ComponentArrays as CA
 n_θP = 3;
 cv = CA.ComponentVector(NamedTuple(Symbol("p"*string(i)) => randn() for i in 1:n_θP));
 @unpack_val p1, p2, p3 = cv
-p1 == cv[:p1]
+
+p1 == cv[:p1], p2 == cv[:p2], p3 == cv[:p3]
+# output
+(true, true, true)
 ```
 
 This expands to:
