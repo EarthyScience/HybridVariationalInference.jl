@@ -24,12 +24,14 @@ First load necessary packages.
 using HybridVariationalInference
 using ComponentArrays: ComponentArrays as CA
 using Bijectors
-using SimpleChains
+using StableRNGs
+import Lux
 using MLUtils
 using JLD2
 using Random
 using CairoMakie
 using PairPlots   # scatterplot matrices
+using DataFrames
 ```
 
 This tutorial reuses and modifies the fitted object saved at the end of the
@@ -39,7 +41,8 @@ function assuming observation error to be distributed independently normal.
 ``` julia
 fname = "intermediate/basic_cpu_results.jld2"
 print(abspath(fname))
-prob = probo_normal = load(fname, "probo");
+probo, res_solve = load(fname, "probo", "res_solve"; iotype = IOStream);
+prob = probo_cor = probo;
 ```
 
 ## Write the LogLikelihood Function
@@ -47,7 +50,7 @@ prob = probo_normal = load(fname, "probo");
 The function signature corresponds to the one of [`neg_logden_indep_normal!`](@ref).
 of signature
 
-`neg_log_den_user(y_pred, y_obs, y_unc; kwargs...)`
+`neg_log_den_user!(nLs, obs, y_pred, y_unc, datarow_valid; kwargs...)`
 
 It takes inputs of predictions, `y_pred`, observations, `y_obs`,
 and uncertainties parameters, `y_unc` and returns the logarithm of the
@@ -57,6 +60,8 @@ All of the arguments are vectors of the same length specifying predictions and
 observations for one site.
 If `y_pred`, `y_obs` are given as a matrix of several column-vectors, their summed
 Likelihood is computed.
+
+Argument `datarow_valid` is a boolean matrix that specifies, which observations to take into account. This allows for omitting records, e.g. where model drivers are missing.
 
 The density of a LogNormal distribution is
 
@@ -78,17 +83,15 @@ $$
  $$
 
 ``` julia
-function neg_logden_lognormalep_lognormal(y_pred, y_obs::AbstractArray{ET}, y_unc; 
-  σ2 = log(abs2(ET(0.01)/ET(0.5)) + ET(1))) where ET
+function neg_logden_lognormalep_lognormal!(nLs::AbstractArray{TP}, y_obs::AbstractArray{ET}, y_pred, y_unc, datarow_valid; 
+  σ2 = log(abs2(ET(0.01)/ET(0.5)) + ET(1))) where {TP,ET}
     lnx = log.(CA.getdata(y_obs))
     μ = log.(CA.getdata(y_pred))
-    nlogL_sites = vec(sum(
-      lnx .+ abs2.(lnx .- μ) ./ (ET(2) .* σ2)
+    nLs .= ifelse.(datarow_valid .&& isfinite.(y_obs), 
+      lnx .+ abs2.(lnx .- μ) ./ (ET(2) .* σ2),
       #lnx + (log(σ2) .+ abs2.(lnx .- μ) ./ σ2) ./ ET(2) # nonconstant σ2
-      ; dims=1))  
- 
-    #nlogL = sum(lnx + (log(σ2) .+ abs2.(lnx .- μ) ./ σ2) ./ ET(2)) # nonconstant σ2    
-    return (nlogL_sites)
+      zero(TP)
+    )
 end
 ```
 
@@ -105,18 +108,14 @@ each site (in columns).
 HybridProblem has keyword argument `py` to specify the function of negative Log-Likelihood.
 
 ``` julia
-prob_lognormal = HybridProblem(prob; py = neg_logden_lognormalep_lognormal)
+prob_lognormal = HybridProblem(prob; py = neg_logden_lognormalep_lognormal!)
 
 using OptimizationOptimisers
 import CommonSolve: solve
-import Zygote
-
-solver = HybridPosteriorSolver(; alg=Adam(0.02), n_MC=3)
-
-(; probo) = solve(prob_lognormal, solver; 
-    callback = callback_loss(100), # output during fitting
-    epochs = 20,
-); probo_lognormal = probo;
+rng = StableRNG(111)
+solver = HybridSolverSite(; alg=Adam(0.01))
+res_solve_lognormal =solve(rng, prob_lognormal, solver; epochs = 400, patience = 20);
+ϕc_lognormal = res_solve_lognormal.ϕc;
 ```
 
 ## Compare results between assumptions of observation error
@@ -126,20 +125,18 @@ the inversion assuming loglornally distributed observation errors.
 
 ``` julia
 n_sample_pred = 400
-(; y, θsP, θsMs_tr) = predict_hvi(Random.default_rng(), probo_normal; n_sample_pred)
-(y_normal, θsP_normal, θsMs_normal) = (y, θsP, θsMs_tr)
-(; y, θsP, θsMs_tr) = predict_hvi(Random.default_rng(), probo_lognormal; n_sample_pred)
-(y_lognormal, θsP_lognormal, θsMs_lognormal) = (y, θsP, θsMs_tr)
+sampP_normal, sampI_normal = sample_posterior(rng, prob, res_solve.ϕc; n_sample_pred)
+sampP_lognormal, sampI_lognormal = sample_posterior(rng, prob_lognormal, res_solve_lognormal.ϕc; n_sample_pred)
 ```
 
 Get the original observations from the DataLoader of the problem, and
 compute the residuals.
 
 ``` julia
-train_loader = get_hybridproblem_train_dataloader(probo_normal; scenario=())
+train_loader = get_hybridproblem_train_dataloader(prob_lognormal)
 y_o = train_loader.data[3]
-resid_normal = y_o .- y_normal
-resid_lognormal = y_o .- y_lognormal
+resid_normal = reshape(y_o, size(y_o,1), 1, size(y_o,2)) .- sampI_normal.y
+resid_lognormal = reshape(y_o, size(y_o,1), 1, size(y_o,2)) .- sampI_lognormal.y
 ```
 
 And compare plots of some of the results.
@@ -149,8 +146,8 @@ i_out = 4
 i_site = 1
 fig = Figure(); ax = Axis(fig[1,1], xlabel="observations error (y_obs - y_pred)",ylabel="probability density")
 #hist!(ax, resid_normal[i_out,i_site,:], label="normal", normalization=:pdf)
-density!(ax, resid_normal[i_out,i_site,:], alpha = 0.8, label="normal")
-density!(ax, resid_lognormal[i_out,i_site,:], alpha = 0.8, label="lognormal")
+density!(ax, resid_normal[i_out,:,i_site], alpha = 0.8, label="normal")
+density!(ax, resid_lognormal[i_out,:,i_site], alpha = 0.8, label="lognormal")
 axislegend(ax, unique=true)
 fig
 ```
@@ -165,43 +162,38 @@ How does the wrong assumption of observation error influence the parameter
 posterior?
 
 ``` julia
-i_site = 1
-fig = Figure(); ax = Axis(fig[1,1], xlabel="global parameter K2",ylabel="probability density")
-#hist!(ax, resid_normal[i_out,i_site,:], label="normal", normalization=:pdf)
-density!(ax, θsP_normal[:K2,:], alpha = 0.8, label="normal")
-density!(ax, θsP_lognormal[:K2,:], alpha = 0.8, label="lognormal")
-axislegend(ax, unique=true)
-fig
+# i_site = 1
+# fig = Figure(); ax = Axis(fig[1,1], xlabel="global parameter K2",ylabel="probability density")
+# #hist!(ax, resid_normal[i_out,i_site,:], label="normal", normalization=:pdf)
+# density!(ax, sampP_normal.θsP[:K2,:], alpha = 0.8, label="normal")
+# density!(ax, sampP_lognormal.θsP[:K2,:], alpha = 0.8, label="lognormal")
+# axislegend(ax, unique=true)
+# fig
 ```
 
-![](logden_user_files/figure-commonmark/cell-9-output-1.png)
-
-The marginal posterior of the global parameters is also similar, with a small
-trend towards lower values.
-
 ``` julia
-i_site = 1
-θln = vcat(θsP_lognormal, θsMs_lognormal[i_site,:,:])
-θln_nt = NamedTuple(Symbol("$(k)_lognormal") => CA.getdata(θln[k,:]) for k in keys(θln[:,1])) # 
-#θn = vcat(θsP_normal, θsMs_normal[i_site,:,:])
-#θn_nt = NamedTuple(Symbol("$(k)_normal") => CA.getdata(θn[k,:]) for k in keys(θn[:,1])) # 
-# ntc = (;θn_nt..., θln_nt...)
-plt = pairplot(θln_nt)
+i_indiv = 1
+θ_normal = vcat(sampP_normal.θsP, sampI_normal.θsI[:,:,i_indiv])
+θ_lognormal = vcat(sampP_lognormal.θsP, sampI_lognormal.θsI[:,:,i_indiv])
+ppseries = (x, label) -> PairPlots.Series(DataFrame(x', collect(keys(x[:,1]))); label)
+fig = pairplot(ppseries(θ_normal, "normal"), ppseries(θ_lognormal, "lognormal"))
+Label(fig[0,:], "Posterior on first training site")        
+fig
 ```
 
 ![](logden_user_files/figure-commonmark/cell-10-output-1.png)
 
-The corner plot of the independent-parameters estimate  
-looks similar and shows correlations between site parameters, $r_1$ and $K_1$.
+The corner plot of the independent-parameters estimate\
+looks similar and both shows correlations between site parameters, $r_1$ and $K_1$.
 
 ``` julia
 i_out = 4
 fig = Figure(); ax = Axis(fig[1,1], xlabel="mean(y_pred)",ylabel="sd(y_pred)")
-ymean_normal = [mean(y_normal[i_out,s,:]) for s in axes(y_normal, 2)]
-ysd_normal = [std(y_normal[i_out,s,:]) for s in axes(y_normal, 2)]
+ymean_normal = [mean(sampI_normal.y[i_out,:,s]) for s in axes(sampI_normal.θsI, 3)]
+ysd_normal = [std(sampI_normal.y[i_out,:,s]) for s in axes(sampI_normal.θsI, 3)]
 scatter!(ax, ymean_normal, ysd_normal, label="normal") 
-ymean_lognormal = [mean(y_lognormal[i_out,s,:]) for s in axes(y_lognormal, 2)]
-ysd_lognormal = [std(y_lognormal[i_out,s,:]) for s in axes(y_lognormal, 2)]
+ymean_lognormal = [mean(sampI_lognormal.y[i_out,:,s]) for s in axes(sampI_lognormal.θsI, 3)]
+ysd_lognormal = [std(sampI_lognormal.y[i_out,:,s]) for s in axes(sampI_lognormal.θsI, 3)]
 scatter!(ax, ymean_lognormal, ysd_lognormal, label="lognormal") 
 axislegend(ax, unique=true)
 fig
@@ -217,11 +209,11 @@ increasing value.
 ``` julia
 plot_sd_vs_mean = (par) -> begin
   fig = Figure(); ax = Axis(fig[1,1], xlabel="mean($par)",ylabel="sd($par)")
-  θmean_normal = [mean(θsMs_normal[s,par,:]) for s in axes(θsMs_normal, 1)]
-  θsd_normal = [std(θsMs_normal[s,par,:]) for s in axes(θsMs_normal, 1)]
+  θmean_normal = [mean(sampI_normal.θsI[par,:,s]) for s in axes(sampI_normal.θsI, 3)]
+  θsd_normal = [std(sampI_normal.θsI[par,:,s]) for s in axes(sampI_normal.θsI, 3)]
   scatter!(ax, θmean_normal, θsd_normal, label="normal") 
-  θmean_lognormal = [mean(θsMs_lognormal[s,par,:]) for s in axes(θsMs_lognormal, 1)]
-  θsd_lognormal = [std(θsMs_lognormal[s,par,:]) for s in axes(θsMs_lognormal, 1)]
+  θmean_lognormal = [mean(sampI_lognormal.θsI[par,:,s]) for s in axes(sampI_lognormal.θsI, 3)]
+  θsd_lognormal = [std(sampI_lognormal.θsI[par,:,s]) for s in axes(sampI_lognormal.θsI, 3)]
   scatter!(ax, θmean_lognormal, θsd_lognormal, label="lognormal") 
   axislegend(ax, unique=true)
   fig
@@ -232,4 +224,4 @@ plot_sd_vs_mean(:K1)
 ![](logden_user_files/figure-commonmark/cell-12-output-1.png)
 
 For the assumed fixed relative error,the uncertainty in the model
-parameters, $K_1$, across sites is similar to the uncertainty with normal log-likelihood.
+parameters, $K_1$, across sites is slightly higher than the uncertainty estimated assuming normal log-likelihood.

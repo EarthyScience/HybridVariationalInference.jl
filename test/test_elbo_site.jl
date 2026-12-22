@@ -278,7 +278,7 @@ end
     # test allocation
     ϕm = rand(n_θI+1, n_MC)
     j = 3
-    # wrap inside function to aovid allocation due to boxing type unstable globals
+    # wrap inside function to avoid allocation due to boxing type unstable globals
     ((ϕm, n_θI,j) -> @allocated ϕm[:,j][1:n_θI])(ϕm,n_θI,j)
     ((ϕm,n_θI,j) -> @allocated view(ϕm,1:n_θI,j))(ϕm, n_θI,j)  
     rnormM1 = rnormPM.M[1]
@@ -532,7 +532,7 @@ end
     #     s, pullback_s_zygote = Zygote.pullback((ϕg2) -> f3(CP.g_apply_oop(ϕg2, xM, ζsP, pbm_covar_indices2, g2, xMP)), ϕg2v )
     #     gr_zygote2 = pullback_s_zygote(one(eltype(s)))
     #     @test gr_zygote2[1] ≈ gr_zygote[1]
-    #     # mixed AD, differentiate f3 by FowardDiff and pull back through g
+    #     # mixed AD, differentiate f3 by ForwardDiff and pull back through g
     #     y_oop = CP.g_apply_oop(ϕg2, xM, ζsP, pbm_covar_indices2, g2, xMP)
     #     #gr_h = Zygote.gradient(y -> sum(f3(y)), y1)[1]
     #     gr_h = ForwardDiff.gradient(y -> sum(f3(y)), y_oop)
@@ -615,7 +615,7 @@ end
     #     rnormP = zero(ζsP)
     #     randn!(rng, rnormP)  # before input gaussian noise
     #     ζsP .= 0
-    #     #logσ_ζP = zero(ϕqPc.logσ_ζP) # cretes a view rather than copy
+    #     #logσ_ζP = zero(ϕqPc.logσ_ζP) # creates a view rather than copy
     #     logσ_ζP = zero(ϕqPc.logσ_ζP)
     #     CP.sample_ζsP!(ζsP, logσ_ζP, rnormP, ϕqPc)
     #     mean(ζsP; dims=2)
@@ -626,7 +626,7 @@ end
     #     dlogσ_ζP = zero(logσ_ζP) .+ one(eltype(ζsP))
     #     dϕqc = zero(ϕqPc) 
 
-    #     randn!(rng, dϕqc) # test that is zerod inside pullback
+    #     randn!(rng, dϕqc) # test that is zeroed inside pullback
     #     dζsP_ = copy(dζsP)
     #     rnormP_ = copy(rnormP)
     #     logσ_ζP_ = copy(logσ_ζP)
@@ -1091,7 +1091,7 @@ end
     @test all(grad_point.ϕqI.logσ_ζI .== zero(eltype(grad_point.ϕqI)))
     @test all(grad_point.ϕqI.ρsI .== zero(eltype(grad_point.ϕqI)))
 
-    #---------------- approxM with non-empty h.sample_buffers and MenaScaling
+    #---------------- approxM with non-empty h.sample_buffers and MeanScaling
     ϕ2M = (;ϕ2..., ϕqI=CA.getdata(ϕqIcM))
     sample_args2M = (;sample_args2..., approx=approxM, g=g2M, intϕqI=intϕqIM)
     nljoint_args_fix2M = (; nljoint_args_fix..., f! = pbm_col)

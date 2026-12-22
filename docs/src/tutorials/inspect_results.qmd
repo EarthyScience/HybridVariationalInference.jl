@@ -25,7 +25,7 @@ First load necessary packages.
 using HybridVariationalInference
 using StableRNGs
 using ComponentArrays: ComponentArrays as CA
-using Lux # for reloading the optimized problem
+import Lux # for reloading the optimized problem
 using DistributionFits
 using JLD2
 using CairoMakie
@@ -139,7 +139,7 @@ fig
 
 Alternatively, the statistics can be obtained without storing full random samples by function `predict_stat`.
 ```{julia}
-hp_stat, hi_agg_stat = HVI.predict_stat(rng, prob, res_solve.ϕc; n_sample_pred);
+hp_stat, hi_agg_stat = predict_stat(rng, probo, res_solve.ϕc; n_sample_pred);
 θmean, θsd = hi_agg_stat.θsI[par,"mean",:], hi_agg_stat.θsI[par,"std",:]
 ```
 

@@ -284,7 +284,7 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     # regular evaluations since the last halving of n_testepochs, or the start
     n_eval_since_halving = 0
     epoch_next_eval = n_testepochs
-    epochs_halving = Int[] # history of epochs,  where halving occured
+    epochs_halving = Int[] # history of epochs,  where halving occurred
     loss_test_hist = [(0, loss_test0)]
     stime = time()
     for epoch in 1:epochs
@@ -778,7 +778,7 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     # TODO smaller diffchunk from helpers?
     diffchunk = ForwardDiff.Chunk(8)
     pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
-    # TODO aovid Val(n_sample_pred) - but maybe ok because of function barrier
+    # TODO avoid Val(n_sample_pred) - but maybe ok because of function barrier
     #   and writing to already seized array
     pbm = get_PBModelApplicator(pbm_spec, par_templates.θP, Val(n_sample_pred), diffchunk)      
     nljoint_args_fix =(;

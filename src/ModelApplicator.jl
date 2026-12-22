@@ -266,7 +266,7 @@ function apply_model!(y, app::NormalScalingModelApplicator, x, ϕ; kwargs...)
             y[ri,j] = norminvcdf(app.μ[i], app.σ[i], y[ri,j])
         end
         # shortcircuits the might_alias but Enzyme still gets a mismatched activity of
-        #   the not-taken runtime branch (activity differs on wheter its copied or not)
+        #   the not-taken runtime branch (activity differs on whether its copied or not)
         # v = view(y,app.range_scaled,:)
         # v .= norminvcdf.(app.μ, app.σ, v)
     else

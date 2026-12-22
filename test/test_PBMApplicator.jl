@@ -24,7 +24,7 @@ f_pop_fin! = function(pred, θs, xPc::CA.ComponentVector{T}, datarow_valid::Abst
     # ifelse rather than multiplying by mask: 0 * NaN partials would yield NaN gradients.
     S1v = ifelse.(datarow_valid, S1, zero(eltype(S1)))
     @row_valviews a1, a2, b, c = θs
-    # convert parameters to row vectors, so both parameters and drivers are recyled to matrix 
+    # convert parameters to row vectors, so both parameters and drivers are recycled to matrix 
     pred .= a1' .+  log.(a2') .* abs2.(cos.(b' .- 0.2)) .* S1v.^2
     # mask in a separate statement: when fused into the expression above, Enzyme yielded 
     # NaN gradients with views from @row_valviews

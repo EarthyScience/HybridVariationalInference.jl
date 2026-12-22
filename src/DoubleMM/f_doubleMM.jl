@@ -31,7 +31,7 @@ const int_θdoubleMM = get_concrete(
 
 Example process based model (PBM) predicts a double-monod constrained rate
 for different substrate concentration vectors, `x.S1`, and `x.S2` for a single site.
-θ is ComponentnMatrix similar parameter columns as components: `r0`, `r1`, `K1`, and `K2`
+θ is ComponentMatrix similar parameter columns as components: `r0`, `r1`, `K1`, and `K2`
 
 It predicts a rate for each entry in concentrations:
 `y = r0 .+ r1 .* x.S1 ./ (K1 .+ x.S1) .* x.S2 ./ (K2 .+ x.S2)`.

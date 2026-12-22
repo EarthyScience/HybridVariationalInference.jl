@@ -24,7 +24,7 @@ HVI.viewindex(ccat, Val(:m3)) == mm[2,:]
 
 Type parameters
 - `AX`: Tuple of Axes for the first dim of the underlying arrays
-- `NC`: dimensionality of the underlying arrys minus 1 (dimensions in addition to named one), 
+- `NC`: dimensionality of the underlying arrays minus 1 (dimensions in addition to named one), 
 - `SM`: NamedTuple: mapping symbol to number of underlying array that holds the entry, 
 - `T`: types of the underlying arrays (to make type concrete)
 """
@@ -73,7 +73,7 @@ end
 @inline function viewindex(ccat::VcatCAs{AX,NC}, ::Val{I}, ::Val{sym}, cols::Tuple) where {I, sym, AX, NC}
     local cm, v
     cm = CA.ComponentArray(ccat.cms[I], AX[I], ccat.flataxes...)
-    # indexing other dimesnions inside the ComponentArray without Val is type instable
+    # indexing other dimensions inside the ComponentArray without Val is type instable
     #    better view again into the returned SubArray-View
     v = view(cm, Val(sym), ccat.colons...)
     if cols == ()

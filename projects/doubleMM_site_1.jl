@@ -805,7 +805,7 @@ function sample_fsitesζ()
 end
 #sample_fsitesζ()
 
-# same as fsitesζ but deviding transformation correction of ζIs by n_indiv
+# same as fsitesζ but dividing transformation correction of ζIs by n_indiv
 function sample_fsitesζ2()
     @info "sample_fsitesζ2"
     include("scratch_include.jl")
@@ -1263,7 +1263,7 @@ function inspect_parcost_fluct()
     sts_pop, sts_ind = HVI.predict_stat(rngp, prob, res_elbo1.ϕc, prob_res.test_data; keys_predict_pop = (:ζsP,), keys_predict_indiv = (:ζsI,))
     sts_pop.ζsP[:,:std]
     sts_ind.ζsI[:,:std,:]
-    #   next compute std across batch predictions and its proportion of estimated uncerainty
+    #   next compute std across batch predictions and its proportion of estimated uncertainty
     #       at the test dataset
     ϕcb = first(last.(res.batches_best))
     ζsIb = stack(map(last.(res.batches_best)) do ϕcb

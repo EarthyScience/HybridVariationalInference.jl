@@ -31,12 +31,14 @@ First load necessary packages.
 using HybridVariationalInference
 using ComponentArrays: ComponentArrays as CA
 using Bijectors
-using SimpleChains
+using StableRNGs
+import Lux
 using MLUtils
 using JLD2
 using Random
 using CairoMakie
 using PairPlots   # scatterplot matrices
+using DataFrames
 ```
 
 This tutorial reuses and modifies the fitted object saved at the end of the 

@@ -39,7 +39,7 @@ end
 end
 
 """
-With xP being a Matrix predict for forach column, using the ith column of θsI
+With xP being a Matrix predict for each column, using the ith column of θsI
 """
 function apply_model(app::AbstractPBMApplicator, 
     θP::AbstractVector, θsI::AbstractMatrix, xP::AbstractMatrix, 
@@ -184,7 +184,7 @@ can be column-indexed by Symbols.
    but `NaN` gradients in reverse mode, because the zero adjoint is multiplied by `NaN`
    partials. Fusing the masking `ifelse` into the expression of `f` also yielded `NaN`
    gradients with Enzyme when parameters were row views from `@row_valviews`.
-- `n_MC`: number of parameterizations, i.e. colums in `θsI`
+- `n_MC`: number of parameterizations, i.e. columns in `θsI`
 - `θP`: `ComponentVector` template of global process model parameters
 - `θI`: `ComponentVector` template of individual process model parameters
 - `θFix`: `ComponentVector` of actual fixed process model parameters

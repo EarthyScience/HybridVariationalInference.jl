@@ -180,7 +180,7 @@ function cut2Ms(chn)
     cut2Ms(chn,keysP, keysM)
 end
 
-# offset_chains = n_train picks the ichains fater the chains of the training dataset
+# offset_chains = n_train picks the ichains after the chains of the training dataset
 #   but named still as ichains
 function cut2Ms(chn, keysP, keysM; ichains=1:2, offset_chains=0)
     n_θP = length(chn[@vn(θP), chain=1, iter=1])

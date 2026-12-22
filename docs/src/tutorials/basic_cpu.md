@@ -54,7 +54,7 @@ end
 ```
 
 For a given site, this function computes the model repeatedly for a sample of parameterizations, that are provided as columns of `θs`. The model drivers are the same for the site. They are provided as a `ComponentVector`, from which
-the differnet drivers are extracted. The usage of `Val` ensures that the result
+the different drivers are extracted. The usage of `Val` ensures that the result
 is type-inferred.
 
 The `@unpack_val` macro helps to index conveniently into `θ`, similarly to the
@@ -209,7 +209,7 @@ indicator of valid observation rows and an index to the sites inside a tuple.
 ``` julia
 n_batch = 20
 train_dataloader = MLUtils.DataLoader(
-    CA.getdata.(values(train_data)), batchsize=n_batch, partial=false)
+    CA.getdata.(values(train_data)), batchsize=n_batch, partial=true)
 ```
 
 ## Setting up the Approximation strategy and the initial parameters
@@ -235,8 +235,8 @@ The ML model predicts the components of θI and an additional uncertainty
 factor per site.
 
 ``` julia
-n_output = get_numberof_MLinputs(approx_spec, θI)
 n_input = size(xM,1)
+n_output = get_numberof_MLinputs(approx_spec, θI)
 
 g_chain = Lux.Chain(
     # dense layer with bias that maps to 8 outputs and applies `tanh` activation

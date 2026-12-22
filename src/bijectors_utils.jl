@@ -234,11 +234,11 @@ function with_logabsdet_jacobian_stacked!(
     y, b::Stacked{<:NTuple{N,Any},<:NTuple{N,Any}}, x::AbstractVector{T}, logjac=zero(T)
 ) where {N,T}
     for i in 1:N
-        local rin = b.ranges_in[i]
-        local rout = b.ranges_out[i] 
+        local r_in = b.ranges_in[i]
+        local r_out = b.ranges_out[i] 
         local bi = b.bs[i]
         local y_
-        (y_, logjac ) = with_logabsdet_jacobian!(bi, view(x,rin), view(y,rout), logjac)
+        (y_, logjac ) = with_logabsdet_jacobian!(bi, view(x,r_in), view(y,r_out), logjac)
     end
     (y, logjac)
 end
