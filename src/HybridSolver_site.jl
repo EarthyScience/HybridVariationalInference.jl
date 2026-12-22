@@ -119,7 +119,8 @@ A NamedTuple with components
   evaluations of the smoothing window of `loss_test_best`,
   or `nothing` if no improvement was recorded.
   Its epochs are the `n_loss_smooth` entries of `loss_test_hist` up to the improvement,
-  with uniform spacing.
+  with uniform spacing. A later halving of `n_testepochs` may insert midpoints between
+  them into `loss_test_hist`.
 - `loss_test_fun`: function `ϕ -> loss_test` that computes the test loss as
   in `loss_test_hist`, with the same random numbers.
   It expects plain arrays, i.e. call it as `loss_test_fun(map(CA.getdata, ϕc))`.
@@ -191,8 +192,6 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
     foreach(filter(!=(:ϕg), keys(ϕ))) do k
         Optimisers.adjust!(opt_state[k], η_pop)
     end
-    n_skips = 0
-    # epoch = 1
     gradh = (;)
     # draw test random numbers only once, so that changes in loss_test
     # are due to changes in ϕ rather than to MC noise
@@ -201,199 +200,26 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
         ctx_test.sample_args, indiv_args_test, ctx_test.nljoint_args_fix)
     loss_test0 = loss_test_fun(ϕ)
     @show loss_test0
-    loss_test = loss_test0
-    # two snapshots, so that the older one is recorded at an epoch in
-    # [p_old^2, p_old] * epoch_best
-    ϕ_old1, ϕ_old2 = map(copy, ϕ), map(copy, ϕ)
-    epoch_old1, epoch_old2 = 0, 0
-    # two buffers of parameters after selected batches i of an epoch:
-    # current epoch and epoch_best_end, swapped when the moving mean improves
-    n_batches = length(train_loader)
-    i_batches_record = get_batch_indices_record(n_batches)
-    # position in buffer for state after batch i, 0 if not recorded
-    islot_batch = zeros(Int, n_batches)
-    islot_batch[i_batches_record] .= eachindex(i_batches_record)
-    # NamedTuples (epoch, ϕs) of the epoch of the batches, -1 if not yet recorded
-    ϕ_batches = record_batches_best ? 
-        (epoch = -1, ϕs = [map(copy, ϕ) for _ in i_batches_record]) : nothing
-    ϕ_batches_best = record_batches_best ? 
-        (epoch = -1, ϕs = [map(copy, ϕ) for _ in i_batches_record]) : nothing
-    @assert ispow2(n_testepochs) "n_testepochs must be a power of 2, so that it can be halved"
-    # ring buffer of NamedTuples (epoch, ϕ) of parameters stored every n_testepochs ÷ 2 
-    # epochs, i.e. at evaluations and at midpoints between them, in slots of storage order,
-    # epoch -1 if not yet written. Since the spacing changes, states are looked up by epoch.
-    # 2 * n_loss_smooth slots cover the window, and the midpoints when halving.
-    n_slots_store = 2 * n_loss_smooth
-    ϕ_store = [(epoch = -1, ϕ = map(copy, ϕ)) for _ in 1:n_slots_store]
-    n_stored = 0
-    epoch_next_store = max(1, n_testepochs ÷ 2)
-    function ϕ_stored(e)
-        islot = findfirst(s -> s.epoch == e, ϕ_store)
-        @assert !isnothing(islot) "parameters of epoch $e are not stored any more"
-        ϕ_store[islot].ϕ
-    end
-    # NamedTuples (epoch, ϕ) of the smoothing window copied in chronological order 
-    # to ϕ_epochs_best when the moving mean improves,
-    # so that ϕ_best is ϕ_epochs_best[i_best_window].ϕ
-    ϕ_epochs_best = [(epoch = -1, ϕ = map(copy, ϕ)) for _ in 1:n_loss_smooth]
-    i_best_window = 0
-    @assert 0 <= p_loss_trim < 0.5 "p_loss_trim must leave losses for the moving mean"
-    # number of highest and of lowest losses dropped from the moving mean
-    n_loss_trim = floor(Int, p_loss_trim * n_loss_smooth)
-    n_loss_kept = n_loss_smooth - 2 * n_loss_trim
-    # best trimmed moving mean of loss_test of the smoothing window
-    loss_test_best = oftype(loss_test0, Inf)
-    losses_window = Vector{typeof(loss_test0)}(undef, n_loss_smooth) # sorted for trimming
-    # epoch_best points into the smoothing window, epoch_best_end at window's end
-    epoch_best, epoch_best_end = 0, 0
-    n_bad = 0 # consecutive regular evaluations without improvement
-    n_bad_halving = 2 # halve n_testepochs after this many evaluations without improvement
-    n_eval = 0 # number of regular test evaluations, excluding the initial one
-    # regular evaluations since the last halving of n_testepochs, or the start
-    n_eval_since_halving = 0
-    epoch_next_eval = n_testepochs
-    epochs_halving = Int[] # history of epochs,  where halving occurred
-    loss_test_hist = [(0, loss_test0)]
+    mon = TestLossMonitor(ϕ, loss_test0; n_testepochs, n_loss_smooth, p_loss_trim,
+        min_dloss, min_dloss_se, p_old)
+    rec = record_batches_best ? BatchRecorder(ϕ, length(train_loader)) : nothing
     stime = time()
     for epoch in 1:epochs
-        is_testmode = false
-        is_callback = (epoch % epochs_callback) == 0
-        is_eval = epoch == epoch_next_eval
-        #i,data_batch_ = first(enumerate(train_loader))
-        for (i, data_batch_) in enumerate(train_loader)
-            indiv_args = NamedTuple{KEYS_INDIV}(data_batch_)
-            if !(loss_mode isa NegLogDensity)
-                randnPM!(rng, ctx.rnormPM)   
-            end
-            grad_cv, gradh = grad_neg_elbo_sites(
-            #grad_cv, gradh = grad_neg_elbo_sites_enzyme(
-                ctx.h, gradh, loss_mode, ϕ, ctx.rnormPM, ctx.sample_args, indiv_args, ctx.nljoint_args_fix; 
-                solver.n_MC_val,
-                #n_workers = 3,
-                )
-            #grad_cv.ϕqP .= zero(eltype(grad_cv.ϕqP)) # TODO remove fixing P gradient
-            if any(map(x -> any(isnan.(x)), grad_cv))
-                @show grad_cv.ϕqP, grad_cv.ϕqI
-                error("encountered non-finite gradient grad_v")
-                n_skips += 1
-                #println("Skipped NaN : Batch $i")
-                print(",$i")
-            else
-                Optimisers.update!(opt_state, ϕ, grad_cv)
-            end
-            # batches are only needed for the epoch of an evaluation
-            if record_batches_best && is_eval && islot_batch[i] != 0
-                foreach(copyto!, ϕ_batches.ϕs[islot_batch[i]], ϕ)
-            end
-        end
-        if record_batches_best && is_eval
-            # update epoch
-            ϕ_batches = (epoch = epoch, ϕs = ϕ_batches.ϕs)
-        end
-        if epoch == epoch_next_store
-            # store parameters at evaluations and at midpoints between them
-            n_stored += 1
-            islot = mod1(n_stored, n_slots_store)
-            # reuse the arrays of the slot, and replace the immutable NamedTuple 
-            ϕ_slot = ϕ_store[islot].ϕ
-            foreach(copyto!, ϕ_slot, ϕ)
-            ϕ_store[islot] = (epoch = epoch, ϕ = ϕ_slot)
-            epoch_next_store = epoch + max(1, n_testepochs ÷ 2)
-        end
+        is_eval = is_eval_epoch(mon, epoch)
+        # batches are only needed for the epoch of an evaluation
+        rec_epoch = (!isnothing(rec) && is_eval) ? rec : nothing
+        gradh = train_epoch!(opt_state, ϕ, gradh, ctx, train_loader, rng, loss_mode, 
+            solver.n_MC_val, rec_epoch)
+        isnothing(rec_epoch) || finish_epoch!(rec_epoch, epoch)
+        store_if_due!(mon, epoch, ϕ)
         if is_eval
-            n_eval += 1
-            n_eval_since_halving += 1
-            epoch_next_eval = epoch + n_testepochs
-            # compute loss for test data
-            loss_test = loss_test_fun(ϕ)
-            push!(loss_test_hist, (epoch, loss_test))
-            # only count changes in the moving mean, because loss_test scatters
-            # check the window, and after halving n_testepochs, check the new window once more
-            is_check_window = n_eval >= n_loss_smooth
-            is_recheck = false
-            while is_check_window
-                is_check_window = false
-                hist_window = @view loss_test_hist[end-n_loss_smooth+1:end]
-                # for trimmed mean, sort and view subset
-                #    copy from hist_window (view loss_test_hist) to losses_window 
-                sort!(map!(last, losses_window, hist_window))
-                losses_kept = @view losses_window[(1 + n_loss_trim):(end - n_loss_trim)]
-                loss_test_mean = mean(losses_kept)
-                # standard error of the trimmed mean from residuals around the linear trend,
-                # trimmed by residuals, only defined for at least 3 losses kept
-                loss_test_se = n_loss_kept < 3 ? oftype(loss_test_mean, NaN) :
-                    oftype(loss_test_mean, se_trend_trimmed(hist_window, n_loss_trim))
-                # required decrease: absolute min_dloss or min_dloss_se standard errors
-                dloss_min = n_loss_kept < 3 ? min_dloss : 
-                    max(min_dloss, min_dloss_se * loss_test_se)
-                # decrease compared to the best before this check
-                dloss = loss_test_best - loss_test_mean
-                is_improved = dloss > dloss_min
-                if is_improved
-                    loss_test_best_prev = loss_test_best
-                    loss_test_best, n_bad = loss_test_mean, 0
-                    # earliest evaluation in the window with loss not above the trimmed mean,
-                    # the minimum in case of rounding errors in the mean
-                    i_best = something(findfirst(x -> last(x) <= loss_test_mean, hist_window),
-                        last(findmin(last, hist_window)))
-                    epoch_best, epoch_best_end = first(hist_window[i_best]), epoch
-                    # copy states of the window in chronological order, including ϕ_best
-                    for (j, (e, _)) in enumerate(hist_window)
-                        ϕ_slot = ϕ_epochs_best[j].ϕ
-                        foreach(copyto!, ϕ_slot, ϕ_stored(e))
-                        ϕ_epochs_best[j] = (epoch = e, ϕ = ϕ_slot)
-                    end
-                    i_best_window = i_best
-                    # batches of this epoch, not swapped back if improved at recheck again
-                    if record_batches_best && ϕ_batches.epoch == epoch
-                        # swap buffers, so that can use the other to record current batches
-                        ϕ_batches_best, ϕ_batches = ϕ_batches, ϕ_batches_best
-                    end
-                    if epoch_old2 <= p_old * epoch_best
-                        # newer snapshot becomes the older one, reuse its memory for ϕ_best
-                        ϕ_old1, ϕ_old2 = ϕ_old2, ϕ_old1
-                        epoch_old1 = epoch_old2
-                        foreach(copyto!, ϕ_old2, ϕ_epochs_best[i_best_window].ϕ)
-                        epoch_old2 = epoch_best
-                    end
-                elseif !is_recheck
-                    n_bad += 1
-                end
-                # halve n_testepochs after n_bad_halving consecutive evaluations without
-                # improvement, considered only after cld(n_loss_smooth, 2) evaluations at
-                # current interval, so that all midpoints of the new window have been stored
-                if (n_testepochs > 1) && (n_eval_since_halving >= cld(n_loss_smooth, 2))
-                    # slope across later half of the window to detect a turn early,
-                    # while the full window may still show an improvement
-                    # is_rising = n_loss_smooth >= 8 && slope_late_loss_hist(hist_window) > 0
-                    if n_bad >= n_bad_halving
-                        #Main.@infiltrate_main
-                        #scatterplot(first.(hist_window), last.(hist_window))
-                        # test losses of the midpoints in the new window of half spacing
-                        n_mid = n_testepochs ÷ 2
-                        for j in 0:(n_loss_smooth ÷ 2 - 1)
-                            e_mid = epoch - n_mid - j * n_testepochs
-                            loss_mid = loss_test_fun(ϕ_stored(e_mid))
-                            insert!(loss_test_hist, 
-                                searchsortedfirst(loss_test_hist, (e_mid, loss_mid); by = first),
-                                (e_mid, loss_mid))
-                        end
-                        n_testepochs = n_mid
-                        epoch_next_eval = epoch + n_testepochs
-                        epoch_next_store = epoch + max(1, n_testepochs ÷ 2)
-                        n_eval_since_halving = 0
-                        n_bad = 0
-                        push!(epochs_halving, epoch)
-                        # with the new test-losses, reevaluate the std and improvement
-                        is_check_window, is_recheck = true, true
-                    end
-                end
-            end # while is_check_window
-        end # if is_eval
-        if is_callback
+            is_improved = evaluate!(mon, epoch, ϕ, loss_test_fun)
+            (is_improved && !isnothing(rec)) && promote!(rec, epoch)
+        end
+        if (epoch % epochs_callback) == 0
             ttime = time() - stime
-            @show round(ttime, digits=1), epoch, loss_test, loss_test_best, epoch_best, n_testepochs
-            #@show exp.(ϕ.ϕqP[1:2]), grad_cv.ϕqP
+            @show round(ttime, digits=1), epoch, mon.loss_test, mon.loss_test_best, 
+                mon.epoch_best, mon.n_testepochs
             if TRAIN
                 randnPM!(rng, ctx_train.rnormPM)   
                 loss_train = neg_elbo_sites!(ctx_train.h, loss_mode, ϕ, ctx_train.rnormPM,
@@ -401,89 +227,48 @@ function CommonSolve.solve(rng::AbstractRNG, prob::AbstractHybridProblem, solver
                 @show loss_train
             end
         end
-        if !isnothing(patience) && n_bad >= patience
-            @info "Early stopping at epoch $epoch: best mean loss_test=$loss_test_best at epoch $epoch_best"
+        if should_stop(mon, patience)
+            @info "Early stopping at epoch $epoch: best mean loss_test=$(mon.loss_test_best) at epoch $(mon.epoch_best)"
             break
         end
     end # gradient loop across epochs
-    # if the smoothing window was never filled, there is no best ϕ
-    ϕ_ret = (restore_best && epoch_best > 0) ? ϕ_epochs_best[i_best_window].ϕ : ϕ
+    r = monitor_result(mon, ϕ; restore_best)
     # vectors of tuples (i_batch, ϕc) and (epoch, ϕc)
-    batches_best = (record_batches_best && epoch_best > 0) ?
-        [(i, attach_axes(ϕb, ϕc)) for (i, ϕb) in zip(i_batches_record, ϕ_batches_best.ϕs)] :
-        nothing
-    # states of the best window in chronological order
-    epochs_best = epoch_best > 0 ?
-        [(s.epoch, attach_axes(s.ϕ, ϕc)) for s in ϕ_epochs_best] :
-        nothing
-    (;ϕc = attach_axes(ϕ_ret, ϕc), h0, h0_test, loss_test_best, epoch_best, 
-        loss_test_hist, epochs_halving,
-        ϕc_old = attach_axes(ϕ_old1, ϕc), epoch_old = epoch_old1,
+    batches_best = (!isnothing(rec) && r.epoch_best > 0) ?
+        [(i, attach_axes(ϕb, ϕc)) for (i, ϕb) in get_batches_best(rec)] : nothing
+    epochs_best = isnothing(r.epochs_best) ? nothing :
+        [(e, attach_axes(ϕe, ϕc)) for (e, ϕe) in r.epochs_best]
+    (;ϕc = attach_axes(r.ϕ_ret, ϕc), h0, h0_test, r.loss_test_best, r.epoch_best, 
+        r.loss_test_hist, r.epochs_halving,
+        ϕc_old = attach_axes(r.ϕ_old, ϕc), r.epoch_old,
         batches_best, epochs_best, loss_test_fun)
 end
 
 """
-    slope_late_loss_hist(hist)
+    train_epoch!(opt_state, ϕ, gradh, ctx, train_loader, rng, loss_mode, n_MC_val, rec)
 
-Slope of the least-squares line of losses against epochs across the later half,
-i.e. the last `cld(length(hist), 2)` entries, of a vector of tuples `(epoch, loss)`.
-The later half must comprise at least two different epochs, i.e. `length(hist) >= 3`.
+Update parameters `ϕ` by one gradient step per batch of `train_loader`.
+If `rec` is a [`BatchRecorder`](@ref), record the parameters after selected batches.
+Returns the updated gradient helpers `gradh`.
 """
-function slope_late_loss_hist(hist_full)
-    hist = @view hist_full[(end - cld(length(hist_full), 2) + 1):end]
-    e = first.(hist)
-    # least-squares slope
-    cov(e, last.(hist)) / var(e)
-end
-
-"""
-    se_trend_trimmed(hist, n_trim)
-
-Standard error of the mean of losses, estimated from their residuals around the
-least-squares line against epochs, given a vector of tuples `(epoch, loss)`.
-
-The line is fitted to all entries, then the `n_trim` entries with the largest and
-the `n_trim` entries with the smallest residuals are dropped, and the line is 
-refitted to the remaining `n_kept = length(hist) - 2 * n_trim` entries.
-Returns `sqrt(sum(r^2) / (n_kept - 2)) / sqrt(n_kept)` of their residuals `r`.
-Hence, a trend within the window does not inflate the standard error, and
-trimming drops the entries deviating most from the trend rather than the 
-entries of extreme loss, which are the first and last epochs during a trend.
-Requires `n_kept >= 3`.
-"""
-function se_trend_trimmed(hist, n_trim)
-    n_kept = length(hist) - 2 * n_trim
-    @assert n_kept >= 3 "need at least 3 losses kept for residuals around a line"
-    # residuals of the least-squares line of losses against epochs
-    function resid(h)
-        X = hcat(ones(length(h)), first.(h))
-        l = last.(h)
-        l - X * (X \ l)
+function train_epoch!(opt_state, ϕ, gradh, ctx, train_loader, rng, 
+    loss_mode::AbstractElboLossMode, n_MC_val, rec)
+    for (i, data_batch_) in enumerate(train_loader)
+        indiv_args = NamedTuple{KEYS_INDIV}(data_batch_)
+        if !(loss_mode isa NegLogDensity)
+            randnPM!(rng, ctx.rnormPM)   
+        end
+        grad_cv, gradh = grad_neg_elbo_sites(
+            ctx.h, gradh, loss_mode, ϕ, ctx.rnormPM, ctx.sample_args, indiv_args, 
+            ctx.nljoint_args_fix; n_MC_val)
+        if any(map(x -> any(isnan.(x)), grad_cv))
+            @show grad_cv.ϕqP, grad_cv.ϕqI
+            error("encountered non-finite gradient grad_v in batch $i")
+        end
+        Optimisers.update!(opt_state, ϕ, grad_cv)
+        isnothing(rec) || record!(rec, i, ϕ)
     end
-    r = resid(hist)
-    if n_trim > 0
-        hist_kept = hist[sortperm(r)[(1 + n_trim):(end - n_trim)]]
-        r = resid(hist_kept)
-    end
-    sqrt(sum(abs2, r) / (n_kept - 2)) / sqrt(n_kept)
-end
-
-"""
-    get_batch_indices_record(n_batches; n_max = 32, n_last = 16)
-
-Indices of batches after which parameters are recorded.
-The states before the first and after the last batch are omitted, because they
-are available as the end of the previous epoch and as the end of the epoch.
-If there are more than `n_max` remaining states, record the
-states after the last `n_last` of them, and states after batches spaced
-about equally between the first batch and those.
-"""
-function get_batch_indices_record(n_batches; n_max = 32, n_last = 16)
-    n_batches - 1 <= n_max && return collect(1:(n_batches - 1))
-    i_first_last = n_batches - n_last
-    # n_max - n_last states equally spaced in [1, i_first_last)
-    i_mid = round.(Int, range(1, i_first_last, length = n_max - n_last + 1))[1:end-1]
-    vcat(i_mid, i_first_last:(n_batches - 1))
+    gradh
 end
 
 # keys of the components of a batch of individual (site) data, i.e. of an element
@@ -512,8 +297,6 @@ Returns a NamedTuple with components
   `Val(false)` if no gradients are computed
 - `ϕq_templates = (ϕqP = ϕc.ϕqP, ϕqI = ϕc.ϕqI)`: ComponentVectors whose axes
   are used to interpret plain vectors of `ϕqP` and `ϕqI`
-- `θ_template = ϕc.ϕqP`: array whose element type is used for the
-  process-based model applicator
 """
 function build_eval_context(prob::AbstractHybridProblem, ϕc; scenario,
     n_MC_val::Val{NMC}, n_indiv::Integer,
@@ -522,7 +305,6 @@ function build_eval_context(prob::AbstractHybridProblem, ϕc; scenario,
     use_diff_cache = Val(true),
     elbo_helpers = nothing,
     ϕq_templates = (ϕqP = ϕc.ϕqP, ϕqI = ϕc.ϕqI),
-    θ_template = ϕc.ϕqP,
     diffchunk = ForwardDiff.Chunk(8),
 ) where {NMC}
     par_templates = get_hybridproblem_par_templates(prob; scenario)
@@ -543,7 +325,7 @@ function build_eval_context(prob::AbstractHybridProblem, ϕc; scenario,
         transP, transI, n_indiv_train)
     pbm_spec = get_hybridproblem_PBModelSpec(prob; scenario)
     nljoint_args_fix = (;
-        f! = get_PBModelApplicator(pbm_spec, θ_template, n_MC_val, diffchunk),
+        f! = get_PBModelApplicator(pbm_spec, ϕc.ϕqP, n_MC_val, diffchunk),
         fLogLik! = get_hybridproblem_neg_logden_obs(prob; scenario),
     )
     rnormPM = prepare_rnorm(ϕc.ϕqP; n_θP, n_θI, n_MC = NMC, n_indiv)
@@ -553,15 +335,16 @@ function build_eval_context(prob::AbstractHybridProblem, ϕc; scenario,
 end
 
 """
-    without_diffcache(h, θI_template)
+    without_diffcache(h, template)
 
 Convert the `DiffCache` components of the individual helpers of `h` to plain arrays,
-for evaluation without gradients.
+for evaluation without gradients. The element type of the array `template`, e.g. of
+the parameters `ϕc.ϕqP`, selects the array of the cache.
 """
-function without_diffcache(h, θI_template)
+function without_diffcache(h, template)
     h.helpers_indiv[1][1] isa PAT.DiffCache || return h
     (; h..., helpers_indiv = map(
-        hi -> map_leaves_nt(x -> PAT.get_tmp(x, θI_template), hi), h.helpers_indiv))
+        hi -> map_leaves_nt(x -> PAT.get_tmp(x, template), hi), h.helpers_indiv))
 end
 
 function prepare_elbo_helpers(prob::AbstractHybridProblem; scenario=(), 
@@ -623,12 +406,11 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
         y_o = first(dataloader)[3], 
         n_MC=1, use_diff_cache = Val(false)), 
 )
-    n_indiv_batch = size(first(dataloader)[3], 2)
-    par_templates = get_hybridproblem_par_templates(prob; scenario)
+    # sized for the largest batch, as in predict_stat and solve
     (; h, rnormPM, sample_args, nljoint_args_fix) = build_eval_context(prob, ϕc; scenario,
-        n_MC_val = Val(1), n_indiv = n_indiv_batch, elbo_helpers,
-        θ_template = par_templates.θP, is_testmode = true)
-    h0p = without_diffcache(h, par_templates.θI)
+        n_MC_val = Val(1), n_indiv = dataloader.batchsize, elbo_helpers,
+        is_testmode = true)
+    h0p = without_diffcache(h, ϕc.ϕqP)
     # buffer (n_comp x n_batchmax) per component, a column per site
     h1 = h0p.helpers_indiv[1]
     bufs = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
@@ -782,8 +564,8 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
     #   and writing to already seized array
     (; h, rnormPM, sample_args, nljoint_args_fix) = build_eval_context(prob, ϕc; scenario,
         n_MC_val = Val(n_sample_pred), n_indiv = n_batchmax, elbo_helpers,
-        θ_template = par_templates.θP, is_testmode = true)
-    h0p = without_diffcache(h, par_templates.θI)
+        is_testmode = true)
+    h0p = without_diffcache(h, ϕc.ϕqP)
     # buffer (n_comp x n_col_agg x n_batchmax) per component, a slice per site
     local n_col_agg, hi_agg, hp_agg
     n_col_agg = is_ret_sample ? n_sample_pred : length(keys_stat)

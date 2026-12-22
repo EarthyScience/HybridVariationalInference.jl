@@ -178,6 +178,7 @@ export init_hybrid_params, init_hybrid_ϕunc
 include("init_hybrid_params.jl")
 
 export HybridSolverSite
+include("TestLossMonitor.jl")
 include("HybridSolver_site.jl")
 
 

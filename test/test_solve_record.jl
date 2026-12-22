@@ -111,14 +111,6 @@ end
     @test_throws AssertionError HVI.se_trend_trimmed(hist_flat, 1)
 end
 
-@testset "slope_late_loss_hist" begin
-    # later half: last 2 of 3 entries
-    @test HVI.slope_late_loss_hist([(0, 9.0), (2, 2.0), (4, 3.0)]) ≈ 0.5
-    # later half: last 2 of 4 entries, ignoring the decrease before
-    @test HVI.slope_late_loss_hist([(0, 9.0), (1, 5.0), (2, 3.0), (3, 1.0)]) ≈ -2.0
-    @test HVI.slope_late_loss_hist([(0, 9.0), (1, 5.0), (2, 1.0), (3, 3.0)]) ≈ 2.0
-end
-
 function test_halving(res, n_testepochs, n_loss_smooth)
     e_hist = first.(res.loss_test_hist)
     @test issorted(e_hist) && allunique(e_hist)
@@ -169,29 +161,6 @@ end
     @test !isempty(res.epochs_halving)
     test_halving(res, n_testepochs, n_loss_smooth)
 end
-
-# slope criterion is_rising is deactivated for now
-#=
-@testset "halving n_testepochs on increasing losses" begin
-    # only halve on positive slope of the later half of the window ending at the halving
-    # with a larger learning rate, the losses increase within 100 epochs
-    # slope is only considered for windows of at least 8 evaluations
-    n_loss_smooth, n_testepochs = 8, 4
-    solver_fast = HybridSolverSite(; alg = OptimizationOptimisers.Adam(0.003))
-    res = solve(StableRNG(111), prob, solver_fast, NegLogDensity(); scenario,
-        epochs = 100, epochs_callback = 1000, record_batches_best = true,
-        n_loss_smooth, n_testepochs, max_se_n_testepochs = -Inf)
-    @test !isempty(res.epochs_halving)
-    test_halving(res, n_testepochs, n_loss_smooth)
-    # slope was positive for the window before inserting midpoints, of spacing before halving
-    l_hist = Dict(res.loss_test_hist)
-    for (k, e) in enumerate(res.epochs_halving)
-        n_before = n_testepochs >> (k - 1)
-        hist_window = [(ew, l_hist[ew]) for ew in (e - (n_loss_smooth - 1) * n_before):n_before:e]
-        @test HVI.slope_late_loss_hist(hist_window) > 0
-    end
-end
-=#
 
 @testset "batch losses early in point fit" begin
     # early in the point fit, loss_test generally decreases across batches,
