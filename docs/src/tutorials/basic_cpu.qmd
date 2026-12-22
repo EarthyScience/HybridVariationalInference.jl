@@ -17,10 +17,15 @@ CurrentModule = HybridVariationalInference
 ```
 
 ```{julia}
+#| echo: true
+Pkg.status()
+```
+```{julia}
 #| echo: false
+#| eval: false
 # julia:
 #   exeflags: ["+1.11"]
-Pkg.activate("docs/src/tutorials")
+Pkg.activate("docs/src/tutorials") # for interactive execution
 ```
 
 ```{julia}
@@ -248,8 +253,8 @@ The ML model predicts the components of θI and an additional uncertainty
 factor per site.
 
 ```{julia}
-n_output = get_numberof_MLinputs(approx_spec, θI)
 n_input = size(xM,1)
+n_output = get_numberof_MLinputs(approx_spec, θI)
 
 g_chain = Lux.Chain(
     # dense layer with bias that maps to 8 outputs and applies `tanh` activation

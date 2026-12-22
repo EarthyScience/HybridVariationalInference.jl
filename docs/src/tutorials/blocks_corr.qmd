@@ -98,11 +98,10 @@ length(ϕc_cor.ϕqI), length(ϕc_ind.ϕqI)
 using OptimizationOptimisers
 import CommonSolve: solve
 
-solver = HybridSolverSite(; alg=Adam(0.01), n_MC=3)
-
-res_solve_ind = solve(prob_ind, solver; 
-    epochs = 200, patience = 20
-); ϕc_ind = res_solve_ind.ϕc;
+rng = StableRNG(111)
+solver = HybridSolverSite(; alg=Adam(0.01))
+res_solve_ind = solve(rng, prob_ind, solver, NegElbo(); epochs = 400, patience = 20);
+ϕc_ind = res_solve_ind.ϕc;
 ```
 
 ## Compare the correated vs. uncorrelated posterior
@@ -110,45 +109,53 @@ res_solve_ind = solve(prob_ind, solver;
 First, draw a sample.
 ```{julia}
 n_sample_pred = 400
-(; y, θsP, θsIs_tr) = predict_hvi(Random.default_rng(), probo_cor; n_sample_pred)
-(y_cor, θsP_cor, θsIs_tr_cor) = (y, θsP, θsIs_tr)
-(; y, θsP, θsIs_tr) = predict_hvi(Random.default_rng(), probo_ind; n_sample_pred)
-(y_ind, θsP_ind, θsIs_tr_ind) = (y, θsP, θsIs_tr)
+sampP, sampI = sample_posterior(rng, probo, res_solve.ϕc; n_sample_pred)
+sampP_ind, sampI_ind = sample_posterior(rng, prob_ind, res_solve_ind.ϕc; n_sample_pred)
 ```
 
 ```{julia}
 #|  output: true
-i_site = 1
-θ1 = vcat(θsP_ind, θsIs_tr_ind[i_site,:,:])
-θ1_nt = NamedTuple(k => CA.getdata(θ1[k,:]) for k in keys(θ1[:,1])) # 
-plt = pairplot(θ1_nt)
+i_indiv = 1
+θ_cor = vcat(sampP.θsP, sampI.θsI[:,:,i_indiv])
+θ_ind = vcat(sampP_ind.θsP, sampI_ind.θsI[:,:,i_indiv])
+ppseries = (x, label) -> PairPlots.Series(DataFrame(x', collect(keys(x[:,1]))); label)
+fig = pairplot(ppseries(θ_cor, "fitting correlations"), ppseries(θ_ind, "neglecting correlations"))
+Label(fig[0,:], "Posterior on first training site")        
+fig
 ```
+
 The corner plot of the independent-parameters estimate shows 
 no correlations between site parameters, $r_1$ and $K_1$.
+It fails to explore the full spread of spread of `K1` and underestimates its uncertainty.
 
 ```{julia}
 #|  output: true
 i_out = 4
+par = :K1
 fig = Figure(); ax = Axis(fig[1,1], xlabel="mean(y)",ylabel="sd(y)")
-ymean_cor = [mean(y_cor[i_out,s,:]) for s in axes(y_cor, 2)]
-ysd_cor = [std(y_cor[i_out,s,:]) for s in axes(y_cor, 2)]
+ymean_cor = [mean(sampI.y[i_out,:,s]) for s in axes(sampI.y, 3)]
+ysd_cor = [std(sampI.y[i_out,:,s]) for s in axes(sampI.y, 3)]
 scatter!(ax, ymean_cor, ysd_cor, label="correlated") 
-ymean_ind = [mean(y_ind[i_out,s,:]) for s in axes(y_ind, 2)]
-ysd_ind = [std(y_ind[i_out,s,:]) for s in axes(y_ind, 2)]
+ymean_ind = [mean(sampI_ind.y[i_out,:,s]) for s in axes(sampI_ind.y, 3)]
+ysd_ind = [std(sampI_ind.y[i_out,:,s]) for s in axes(sampI_ind.y, 3)]
 scatter!(ax, ymean_ind, ysd_ind, label="independent") 
 axislegend(ax, unique=true)
 fig
 ```
 
+Both approaches estimate the magnitude of the predictive posterior. However,
+when neglecting correlaations among individual parameters, a spurious pattern
+of increasing uncertainty with predicted value appears.
+
 ```{julia}
 #|  output: true
 plot_sd_vs_mean = (par) -> begin
   fig = Figure(); ax = Axis(fig[1,1], xlabel="mean($par)",ylabel="sd($par)")
-  θmean_cor = [mean(θsIs_tr_cor[s,par,:]) for s in axes(θsIs_tr_cor, 1)]
-  θsd_cor = [std(θsIs_tr_cor[s,par,:]) for s in axes(θsIs_tr_cor, 1)]
+  θmean_cor = [mean(sampI.θsI[par,:,s]) for s in axes(sampI.θsI, 3)]
+  θsd_cor = [std(sampI.θsI[par,:,s]) for s in axes(sampI.θsI, 3)]
   scatter!(ax, θmean_cor, θsd_cor, label="correlated") 
-  θmean_ind = [mean(θsIs_tr_ind[s,par,:]) for s in axes(θsIs_tr_ind, 1)]
-  θsd_ind = [std(θsIs_tr_ind[s,par,:]) for s in axes(θsIs_tr_ind, 1)]
+  θmean_ind = [mean(sampI_ind.θsI[par,:,s]) for s in axes(sampI_ind.θsI, 3)]
+  θsd_ind = [std(sampI_ind.θsI[par,:,s]) for s in axes(sampI_ind.θsI, 3)]
   scatter!(ax, θmean_ind, θsd_ind, label="independent") 
   axislegend(ax, unique=true)
   fig
@@ -156,8 +163,5 @@ end
 plot_sd_vs_mean(:K1)
 ```
 
-The inversion that neglects correlations among site parameters results in
-the same magnitude of estimated uncertainty of predictions.
-However, the uncertainty of the model parameters is severely underestimated
-in this example.
+The inversion that neglects correlations among site parameters strongly underestimates the uncertainty of the individual-level model parameters in this example.
 
