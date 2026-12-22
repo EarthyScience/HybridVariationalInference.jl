@@ -629,35 +629,59 @@ function predict_point(prob::AbstractHybridProblem, ϕc, dataloader; scenario=Va
         n_MC_val = Val(1), n_indiv = n_indiv_batch, elbo_helpers,
         θ_template = par_templates.θP, is_testmode = true)
     h0p = without_diffcache(h, par_templates.θI)
-    n_batchmax = dataloader.batchsize
-    #
-    ϕ = map(CA.getdata, ϕc)
+    # buffer (n_comp x n_batchmax) per component, a column per site
     h1 = h0p.helpers_indiv[1]
-    # do not know the number of training sites sum of sites in batch, need to
-    #   reduce by vcat
-    hi_agg_batch = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
-        repeat(h1[key][:,1], 1, n_batchmax)  # extend columns to n_site_train
+    bufs = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
+        Matrix{eltype(h1[key])}(undef, size(h1[key], 1), dataloader.batchsize)
     end)
-    red = make_tuple_reducer(hcat)
-    #(i_batch, data_batch) = first(enumerate(dataloader))
-    init = map(x -> x[:,1:0],hi_agg_batch)
-    # maybe rather than reducing, write into preallocated array
-    hi_agg = mapfoldl(red, enumerate(dataloader); init) do (i_batch, data_batch)
-        indiv_args = NamedTuple{KEYS_INDIV}(data_batch)
-        local n_indiv_batch
-        n_indiv_batch = size(indiv_args.xM,2)
-        neg_elbo_sites!(h0p, NegLogDensity(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
-        #n_indiv_batch == 6 && Main.@infiltrate_main
-        for key in keys_predict_indiv
-            for ii in 1:n_indiv_batch
-                hi_agg_batch[key][:,ii] .= h0p.helpers_indiv[ii][key]
-            end
-        end
-        # n_indiv_batch of last batch may be smaller than hi_agg_batch buffer -> return view
-        map(x -> view(x, :, 1:n_indiv_batch), hi_agg_batch)
+    hi_agg = predict_sites_batches(bufs, h0p, map(CA.getdata, ϕc),
+        (; rnormPM, sample_args, nljoint_args_fix), dataloader, NegLogDensity()
+    ) do dst, src, _key, _indiv_args, _ii
+        dst .= src
     end
     h0p[keys_predict_pop], hi_agg
 end
+
+"""
+    predict_sites_batches(write_site!, bufs, h, ϕ, ctx, dataloader, loss_mode; rng = nothing)
+
+Evaluate [`neg_elbo_sites!`](@ref) for each batch of `dataloader` and collect the
+individual-level helper components across sites.
+
+- `bufs`: NamedTuple of preallocated arrays, whose last dimension has at least the
+  batch size. Their keys select the components of `h.helpers_indiv`.
+- `write_site!(dst, src, key, indiv_args, ii)`: writes the result for site `ii` of
+  the batch, `src = h.helpers_indiv[ii][key]`, into the slice `dst` of `bufs[key]`
+  along the last dimension.
+- `ctx`: NamedTuple `(; rnormPM, sample_args, nljoint_args_fix)`,
+  see [`build_eval_context`](@ref).
+- `rng`: if given, draw new random numbers into `ctx.rnormPM` before each batch.
+
+Returns a NamedTuple with the keys of `bufs` of arrays concatenated along the last
+dimension, i.e. with one slice per site of the `dataloader`.
+"""
+function predict_sites_batches(write_site!, bufs::NamedTuple, h, ϕ, ctx, dataloader,
+    loss_mode::AbstractElboLossMode; rng = nothing)
+    (; rnormPM, sample_args, nljoint_args_fix) = ctx
+    # number of sites is only known after iterating batches, hence reduce by cat
+    init = map(b -> similar(b, (size(b)[1:end-1]..., 0)), bufs)
+    mapfoldl(make_tuple_reducer(cat_lastdim), dataloader; init) do data_batch
+        indiv_args = NamedTuple{KEYS_INDIV}(data_batch)
+        n_indiv_batch = size(indiv_args.y_o, 2)
+        isnothing(rng) || randnPM!(rng, rnormPM)
+        neg_elbo_sites!(h, loss_mode, ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
+        for key in keys(bufs)
+            buf = bufs[key]
+            for ii in 1:n_indiv_batch
+                write_site!(selectdim(buf, ndims(buf), ii), h.helpers_indiv[ii][key],
+                    key, indiv_args, ii)
+            end
+        end
+        # last batch may be smaller than the buffers -> return views, copied by cat
+        map(b -> selectdim(b, ndims(b), 1:n_indiv_batch), bufs)
+    end
+end
+cat_lastdim(x::AbstractArray{T,N}, y) where {T,N} = cat(x, y; dims = Val(N))
 
 """
     predict_point_ML(prob, ϕc; scenario, is_testmode = true)
@@ -760,47 +784,27 @@ function predict_stat(rng, prob::AbstractHybridProblem, ϕc, dataloader; scenari
         n_MC_val = Val(n_sample_pred), n_indiv = n_batchmax, elbo_helpers,
         θ_template = par_templates.θP, is_testmode = true)
     h0p = without_diffcache(h, par_templates.θI)
-    #
-    ϕ = map(CA.getdata, ϕc)
-    h1 = h0p.helpers_indiv[1]
-    # do not know the number of training sites sum of sites in batch, need to
-    #   reduce by vcat
-    local n_col_agg, hi_agg_batch, red, hi_agg, hp_agg
+    # buffer (n_comp x n_col_agg x n_batchmax) per component, a slice per site
+    local n_col_agg, hi_agg, hp_agg
     n_col_agg = is_ret_sample ? n_sample_pred : length(keys_stat)
-    hi_agg_batch = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
-        Array{eltype(h1[key]),3}(undef, size(h1[key],1), n_col_agg, n_batchmax) 
+    h1 = h0p.helpers_indiv[1]
+    bufs = NamedTuple{keys_predict_indiv}(map(keys_predict_indiv) do key
+        Array{eltype(h1[key]),3}(undef, size(h1[key],1), n_col_agg, n_batchmax)
     end)
-    red = make_tuple_reducer((x,y) -> cat(x,y, dims=3))
-    hi_agg = mapfoldl(red, enumerate(dataloader), init=map(x -> x[:,:,1:0], hi_agg_batch)
-            ) do (i_batch, data_batch)
-        local indiv_args, n_indiv_batch
-        indiv_args = NamedTuple{KEYS_INDIV}(data_batch)
-        n_indiv_batch = size(indiv_args.xP,2)
-        randnPM!(rng, rnormPM) 
-        neg_elbo_sites!(h0p, NegElbo(), ϕ, rnormPM, sample_args, indiv_args, nljoint_args_fix)
+    hi_agg = predict_sites_batches(bufs, h0p, map(CA.getdata, ϕc),
+        (; rnormPM, sample_args, nljoint_args_fix), dataloader, NegElbo(); rng
+    ) do dst, src, key, indiv_args, ii
         if is_ret_sample
-            for key in keys_predict_indiv
-                for ii in 1:n_indiv_batch
-                    hi_agg_batch[key][:,:,ii] .= h0p.helpers_indiv[ii][key]
-                end
-            end
+            dst .= src
         else
-            for key in keys_predict_indiv
-                for ii_batch in 1:n_indiv_batch
-                    #i_indiv_train = indiv_args.i_indiv_train[i_batch]
-                    # computing aggregate statistics on invalid rows (pred NA) may fail
-                    row_valid = (key ∈ (:y, :nLy)) ? indiv_args.datarow_valid[:,ii_batch] : Colon()
-                    if row_valid != Colon()
-                        view(hi_agg_batch[key],.!row_valid,:,ii_batch) .= eltype(hi_agg_batch[key])(NaN)
-                    end
-                    # TODO replace single compute_stat! by overloaded compute_stat(Val{stat}) for extending statistics
-                    compute_stat!(view(hi_agg_batch[key],row_valid,:,ii_batch), 
-                        h0p.helpers_indiv[ii_batch][key][row_valid,:]; keys_stat)
-                    #view(hi_agg_batch[key],:,:,i_batch)
-                end
+            # computing aggregate statistics on invalid rows (pred NA) may fail
+            row_valid = (key ∈ (:y, :nLy)) ? indiv_args.datarow_valid[:,ii] : Colon()
+            if row_valid != Colon()
+                view(dst, .!row_valid, :) .= eltype(dst)(NaN)
             end
+            # TODO replace single compute_stat! by overloaded compute_stat(Val{stat}) for extending statistics
+            compute_stat!(view(dst, row_valid, :), src[row_valid, :]; keys_stat)
         end
-        map(x -> x[:,:,1:n_indiv_batch], hi_agg_batch)
     end
     hp_agg = is_ret_sample ? h0p[keys_predict_pop] : map(h0p[keys_predict_pop]) do hp_el
         n_par = size(hp_el,1)
